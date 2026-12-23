@@ -1,0 +1,87 @@
+<Window x:Class="MiniCam.Views.RegionOverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="{x:Null}"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        SnapsToDevicePixels="True">
+    <Grid x:Name="RootGrid" Background="{x:Null}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="28"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Compact Bandicam-style Top Header Strip (drag to move, quick size presets) -->
+        <Grid x:Name="HeaderBar" Grid.Row="0" HorizontalAlignment="Left" Margin="2,0,2,2">
+            <Border x:Name="HeaderBorder"
+                    Background="#F016171C"
+                    BorderBrush="#7738BDF8"
+                    BorderThickness="1"
+                    CornerRadius="7,7,0,0"
+                    Padding="8,0,6,0"
+                    Cursor="SizeAll"
+                    MouseLeftButtonDown="Header_MouseLeftButtonDown">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="#FF38BDF8" Margin="0,0,7,0"/>
+                    <TextBlock x:Name="SizeReadout"
+                               Text="1920 × 1080"
+                               Foreground="#FFF4F4F6"
+                               FontFamily="Consolas, Segoe UI"
+                               FontSize="11.5"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center"/>
+
+                    <StackPanel x:Name="PresetPanel" Orientation="Horizontal" Margin="10,0,0,0" VerticalAlignment="Center">
+                        <Button Content="720p" Click="Preset720_Click" Style="{StaticResource GhostButtonStyle}" Padding="5,1" FontSize="10.5" Margin="0,0,4,0"/>
+                        <Button Content="1080p" Click="Preset1080_Click" Style="{StaticResource GhostButtonStyle}" Padding="5,1" FontSize="10.5" Margin="0,0,4,0"/>
+                        <Button Content="2K" Click="Preset1440_Click" Style="{StaticResource GhostButtonStyle}" Padding="5,1" FontSize="10.5" Margin="0,0,6,0"/>
+                        <Button Content="✕" Click="HideFrame_Click"
+                                ToolTip="隐藏选区框"
+                                Width="20" Height="20"
+                                Background="Transparent" Foreground="#FFA1A1AA" BorderThickness="0"
+                                Cursor="Hand" FontSize="11"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Hollow Click-Through Frame Container -->
+        <Grid Grid.Row="1" Background="{x:Null}">
+            <!-- Visual Frame Border (Blue when idle, Red when recording, Amber when paused) -->
+            <Border x:Name="OuterFrameBorder"
+                    BorderBrush="#FF38BDF8"
+                    BorderThickness="3"
+                    Background="{x:Null}"
+                    IsHitTestVisible="False"/>
+
+            <!-- Inner Recording Area Anchor (strictly null background = click-through!) -->
+            <Border x:Name="InnerHole"
+                    Margin="3"
+                    Background="{x:Null}"
+                    IsHitTestVisible="False"/>
+
+            <!-- Edge Resize Hit Strips (4px aligned strictly on outer border so they never encroach into games) -->
+            <Border x:Name="EdgeTop" Height="4" VerticalAlignment="Top" Background="#01000000" Cursor="SizeNS" Margin="12,0,12,0" MouseLeftButtonDown="Resize_MouseLeftButtonDown" Tag="T"/>
+            <Border x:Name="EdgeBottom" Height="4" VerticalAlignment="Bottom" Background="#01000000" Cursor="SizeNS" Margin="12,0,12,0" MouseLeftButtonDown="Resize_MouseLeftButtonDown" Tag="B"/>
+            <Border x:Name="EdgeLeft" Width="4" HorizontalAlignment="Left" Background="#01000000" Cursor="SizeWE" Margin="0,12,0,12" MouseLeftButtonDown="Resize_MouseLeftButtonDown" Tag="L"/>
+            <Border x:Name="EdgeRight" Width="4" HorizontalAlignment="Right" Background="#01000000" Cursor="SizeWE" Margin="0,12,0,12" MouseLeftButtonDown="Resize_MouseLeftButtonDown" Tag="R"/>
+
+            <!-- 4 Corner Resize Handles -->
+            <Border x:Name="CornerTL" Width="14" Height="14" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#01000000" Cursor="SizeNWSE" MouseLeftButtonDown="Resize_MouseLeftButtonDown" Tag="TL">
+                <Border BorderBrush="#FFFFFFFF" BorderThickness="3,3,0,0" Width="10" Height="10" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+            </Border>
+            <Border x:Name="CornerTR" Width="14" Height="14" HorizontalAlignment="Right" VerticalAlignment="Top" Background="#01000000" Cursor="SizeNESW" MouseLeftButtonDown="Resize_MouseLeftButtonDown" Tag="TR">
+                <Border BorderBrush="#FFFFFFFF" BorderThickness="0,3,3,0" Width="10" Height="10" HorizontalAlignment="Right" VerticalAlignment="Top"/>
+            </Border>
+            <Border x:Name="CornerBL" Width="14" Height="14" HorizontalAlignment="Left" VerticalAlignment="Bottom" Background="#01000000" Cursor="SizeNESW" MouseLeftButtonDown="Resize_MouseLeftButtonDown" Tag="BL">
+                <Border BorderBrush="#FFFFFFFF" BorderThickness="3,0,0,3" Width="10" Height="10" HorizontalAlignment="Left" VerticalAlignment="Bottom"/>
+            </Border>
+            <Border x:Name="CornerBR" Width="14" Height="14" HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="#01000000" Cursor="SizeNWSE" MouseLeftButtonDown="Resize_MouseLeftButtonDown" Tag="BR">
+                <Border BorderBrush="#FFFFFFFF" BorderThickness="0,0,3,3" Width="10" Height="10" HorizontalAlignment="Right" VerticalAlignment="Bottom"/>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

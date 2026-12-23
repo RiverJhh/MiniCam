@@ -1,0 +1,86 @@
+<Window x:Class="MiniCam.Views.AudioPopoverWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        SizeToContent="Height"
+        Width="310">
+    <Border Margin="8"
+            Background="{StaticResource PopoverBgBrush}"
+            BorderBrush="{StaticResource HairlineBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="12"
+            Padding="14">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.55" Color="Black"/>
+        </Border.Effect>
+
+        <StackPanel>
+            <TextBlock x:Name="TitleText" Text="音频设置" Foreground="{StaticResource TextPrimaryBrush}" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,12"/>
+
+            <!-- System Audio -->
+            <Grid Margin="0,0,0,6">
+                <TextBlock x:Name="SystemAudioLabel" Text="系统声音 (内录)" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" VerticalAlignment="Center"/>
+                <CheckBox x:Name="SystemAudioCheck" HorizontalAlignment="Right" Style="{StaticResource SwitchCheckBoxStyle}" Click="AudioToggle_Changed"/>
+            </Grid>
+            <ComboBox x:Name="SystemDeviceCombo" Style="{StaticResource DarkComboBoxStyle}" SelectionChanged="Device_SelectionChanged" Margin="0,0,0,8"/>
+            <Grid Margin="0,0,0,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="40"/>
+                </Grid.ColumnDefinitions>
+                <Slider x:Name="SystemVolumeSlider" Minimum="0" Maximum="150" Style="{StaticResource DarkSliderStyle}" ValueChanged="Volume_ValueChanged"/>
+                <TextBlock x:Name="SystemVolumeText" Grid.Column="1" Text="100%" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+            </Grid>
+            <!-- System VU Meter -->
+            <Border Height="4" CornerRadius="2" Background="#22FFFFFF" Margin="0,0,0,14" ClipToBounds="True">
+                <Border x:Name="SystemMeterFill" HorizontalAlignment="Left" Width="0" CornerRadius="2" Background="{StaticResource AccentGreenBrush}"/>
+            </Border>
+
+            <!-- Microphone -->
+            <Grid Margin="0,0,0,6">
+                <TextBlock x:Name="MicLabel" Text="麦克风" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" VerticalAlignment="Center"/>
+                <CheckBox x:Name="MicCheck" HorizontalAlignment="Right" Style="{StaticResource SwitchCheckBoxStyle}" Click="AudioToggle_Changed"/>
+            </Grid>
+            <ComboBox x:Name="MicDeviceCombo" Style="{StaticResource DarkComboBoxStyle}" SelectionChanged="Device_SelectionChanged" Margin="0,0,0,8"/>
+            <Grid Margin="0,0,0,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="40"/>
+                </Grid.ColumnDefinitions>
+                <Slider x:Name="MicVolumeSlider" Minimum="0" Maximum="150" Style="{StaticResource DarkSliderStyle}" ValueChanged="Volume_ValueChanged"/>
+                <TextBlock x:Name="MicVolumeText" Grid.Column="1" Text="100%" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+            </Grid>
+            <!-- Mic VU Meter -->
+            <Border Height="4" CornerRadius="2" Background="#22FFFFFF" Margin="0,0,0,14" ClipToBounds="True">
+                <Border x:Name="MicMeterFill" HorizontalAlignment="Left" Width="0" CornerRadius="2" Background="{StaticResource AccentGreenBrush}"/>
+            </Border>
+
+            <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,0,0,12"/>
+
+            <!-- Window-Only Audio Isolation -->
+            <Grid Margin="0,0,0,12">
+                <StackPanel Margin="0,0,46,0">
+                    <TextBlock x:Name="WindowAudioTitle" Text="单窗口模式仅录目标窗口声音" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12"/>
+                    <TextBlock x:Name="WindowAudioSub" Text="录制指定窗口时屏蔽其他软件与系统提示音"
+                               Foreground="{StaticResource TextMutedBrush}" FontSize="10.5" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                </StackPanel>
+                <CheckBox x:Name="WindowAudioOnlyCheck" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SwitchCheckBoxStyle}" Click="WindowAudioOnly_Changed"/>
+            </Grid>
+
+            <!-- Separate Audio Tracks -->
+            <Grid>
+                <StackPanel Margin="0,0,46,0">
+                    <TextBlock x:Name="SeparateTracksTitle" Text="独立分音轨保存" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12"/>
+                    <TextBlock x:Name="SeparateTracksSub" Text="开启后系统声与麦克风分别存为独立音轨，便于后期剪辑"
+                               Foreground="{StaticResource TextMutedBrush}" FontSize="10.5" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                </StackPanel>
+                <CheckBox x:Name="SeparateTracksCheck" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SwitchCheckBoxStyle}" Click="SeparateTracks_Changed"/>
+            </Grid>
+        </StackPanel>
+    </Border>
+</Window>

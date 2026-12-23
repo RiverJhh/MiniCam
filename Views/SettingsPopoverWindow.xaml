@@ -1,0 +1,110 @@
+<Window x:Class="MiniCam.Views.SettingsPopoverWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        SizeToContent="Height"
+        Width="350">
+    <Border Margin="8"
+            Background="{StaticResource PopoverBgBrush}"
+            BorderBrush="{StaticResource HairlineBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="12"
+            Padding="14">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.55" Color="Black"/>
+        </Border.Effect>
+
+        <StackPanel>
+            <TextBlock x:Name="TitleText" Text="录制设置" Foreground="{StaticResource TextPrimaryBrush}" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,12"/>
+
+            <!-- Save Directory -->
+            <TextBlock x:Name="SaveDirLabel" Text="保存目录" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" Margin="0,0,0,4"/>
+            <Grid Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Border Background="#FF262832" BorderBrush="{StaticResource HairlineBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,6,0">
+                    <TextBlock x:Name="OutputDirText" Foreground="{StaticResource TextPrimaryBrush}" FontSize="11.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                </Border>
+                <Button x:Name="BrowseDirBtn" Grid.Column="1" Content="更改" Style="{StaticResource GhostButtonStyle}" Click="BrowseDir_Click"/>
+            </Grid>
+
+            <!-- FPS & Quality -->
+            <Grid Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="10"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock x:Name="FpsLabel" Text="帧率" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="FpsCombo" Style="{StaticResource DarkComboBoxStyle}" SelectionChanged="SettingCombo_Changed"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock x:Name="QualityLabel" Text="视频画质" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="QualityCombo" Style="{StaticResource DarkComboBoxStyle}" SelectionChanged="SettingCombo_Changed"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- Output Resolution & Output Format -->
+            <Grid Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="10"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock x:Name="ResolutionLabel" Text="输出分辨率" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="ResolutionCombo" Style="{StaticResource DarkComboBoxStyle}" SelectionChanged="SettingCombo_Changed"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock x:Name="FormatLabel" Text="输出格式" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="FormatCombo" Style="{StaticResource DarkComboBoxStyle}" SelectionChanged="FormatCombo_Changed"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- Encoder -->
+            <TextBlock x:Name="EncoderHeaderText" Text="视频编码" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" Margin="0,0,0,4"/>
+            <ComboBox x:Name="EncoderCombo" Style="{StaticResource DarkComboBoxStyle}" SelectionChanged="SettingCombo_Changed" Margin="0,0,0,12"/>
+
+            <!-- Switches -->
+            <Grid Margin="0,0,0,10">
+                <TextBlock x:Name="CursorLabel" Text="录制鼠标光标" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" VerticalAlignment="Center"/>
+                <CheckBox x:Name="CursorCheck" HorizontalAlignment="Right" Style="{StaticResource SwitchCheckBoxStyle}" Click="SettingToggle_Changed"/>
+            </Grid>
+            <Grid Margin="0,0,0,10">
+                <TextBlock x:Name="ExcludeCaptureLabel" Text="录制中隐藏悬浮条与选区框" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" VerticalAlignment="Center"/>
+                <CheckBox x:Name="ExcludeCaptureCheck" HorizontalAlignment="Right" Style="{StaticResource SwitchCheckBoxStyle}" Click="SettingToggle_Changed"/>
+            </Grid>
+            <Grid Margin="0,0,0,10">
+                <TextBlock x:Name="AutoStartLabel" Text="开机自动启动" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" VerticalAlignment="Center"/>
+                <CheckBox x:Name="AutoStartCheck" HorizontalAlignment="Right" Style="{StaticResource SwitchCheckBoxStyle}" Click="AutoStartToggle_Changed"/>
+            </Grid>
+
+            <!-- UI Language -->
+            <Grid Margin="0,0,0,12">
+                <TextBlock x:Name="LanguageLabel" Text="界面语言 / Language" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" VerticalAlignment="Center"/>
+                <ComboBox x:Name="LanguageCombo" Width="156" HorizontalAlignment="Right" Style="{StaticResource DarkComboBoxStyle}" SelectionChanged="LanguageCombo_Changed"/>
+            </Grid>
+
+            <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,0,0,12"/>
+
+            <!-- Global Hotkeys -->
+            <TextBlock x:Name="HotkeysHeaderText" Text="全局快捷键 (点击按钮后按新键)" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" Margin="0,0,0,8"/>
+            <Grid Margin="0,0,0,6">
+                <TextBlock x:Name="StartStopLabel" Text="开始 / 停止录制" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" VerticalAlignment="Center"/>
+                <Button x:Name="StartStopHotkeyBtn" HorizontalAlignment="Right" MinWidth="88" Style="{StaticResource GhostButtonStyle}" Click="CaptureStartStopHotkey_Click"/>
+            </Grid>
+            <Grid>
+                <TextBlock x:Name="PauseResumeLabel" Text="暂停 / 继续录制" Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" VerticalAlignment="Center"/>
+                <Button x:Name="PauseResumeHotkeyBtn" HorizontalAlignment="Right" MinWidth="88" Style="{StaticResource GhostButtonStyle}" Click="CapturePauseResumeHotkey_Click"/>
+            </Grid>
+        </StackPanel>
+    </Border>
+</Window>
