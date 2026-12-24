@@ -121,6 +121,8 @@
                     <Button x:Name="FullScreenBtn"
                             Style="{StaticResource ToolbarModeButtonStyle}"
                             Click="FullScreenMode_Click"
+                            MouseEnter="FullScreenBtn_MouseEnter"
+                            MouseLeave="ModeBtn_MouseLeave"
                             ToolTip="全屏录制（再次点击切换显示器）"
                             Margin="0,0,2,0">
                         <Grid Width="22" Height="20">
@@ -166,6 +168,8 @@
                     <Button x:Name="WindowBtn"
                             Style="{StaticResource ToolbarModeButtonStyle}"
                             Click="WindowMode_Click"
+                            MouseEnter="WindowBtn_MouseEnter"
+                            MouseLeave="ModeBtn_MouseLeave"
                             ToolTip="指定单个窗口录制">
                         <Grid Width="20" Height="18">
                             <Path Data="M2,3 L18,3 L18,16 L2,16 Z M2,7 L18,7"

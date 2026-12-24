@@ -25,6 +25,7 @@ public partial class ToolbarWindow : Window
     private IReadOnlyList<MonitorInfo> _monitors = [];
     private WindowTarget? _selectedWindow;
     private RegionOverlayWindow? _regionOverlay;
+    private TargetPreviewOverlay? _targetPreviewOverlay;
 
     private AudioPopoverWindow? _audioPopover;
     private SettingsPopoverWindow? _settingsPopover;
@@ -410,7 +411,14 @@ public partial class ToolbarWindow : Window
 
         ApplyCaptureExclusion(!idle);
 
-        ModeGroup.IsEnabled = idle;
+        // Keep ModeGroup enabled so hovering the active FullScreen/Window button still previews the target during recording
+        var activeMode = _settingsService.Settings.Mode;
+        FullScreenBtn.Opacity = (idle || activeMode == RecordingMode.FullScreen) ? 1.0 : 0.38;
+        RegionBtn.Opacity = (idle || activeMode == RecordingMode.Region) ? 1.0 : 0.38;
+        WindowBtn.Opacity = (idle || activeMode == RecordingMode.Window) ? 1.0 : 0.38;
+        FullScreenBtn.Cursor = idle ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow;
+        RegionBtn.Cursor = idle ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow;
+        WindowBtn.Cursor = idle ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow;
         SettingsBtn.IsEnabled = idle;
 
         RecordBtn.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
@@ -527,6 +535,7 @@ public partial class ToolbarWindow : Window
     {
         if (e.ChangedButton == MouseButton.Left && e.ButtonState == MouseButtonState.Pressed)
         {
+            HideTargetPreview();
             ClosePopovers();
             _autoHideTimer.Stop();
             _isDragging = true;
@@ -609,6 +618,7 @@ public partial class ToolbarWindow : Window
 
     private void Toolbar_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
     {
+        HideTargetPreview();
         ScheduleAutoRetractIfDocked();
     }
 
@@ -959,12 +969,97 @@ public partial class ToolbarWindow : Window
         SyncAllVisuals();
 
         var activeMon = _monitors[s.SelectedMonitorIndex];
-        new MonitorFlashOverlay(activeMon).Show();
+        if (FullScreenBtn.IsMouseOver)
+        {
+            ShowFullScreenHoverPreview();
+        }
+        else
+        {
+            new MonitorFlashOverlay(activeMon).Show();
+        }
+    }
+
+    private void FullScreenBtn_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (_settingsService.Settings.Mode != RecordingMode.FullScreen) return;
+        ShowFullScreenHoverPreview();
+    }
+
+    private void WindowBtn_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (_settingsService.Settings.Mode != RecordingMode.Window || _selectedWindow == null) return;
+        ShowWindowHoverPreview();
+    }
+
+    private void ModeBtn_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        HideTargetPreview();
+    }
+
+    private void ShowFullScreenHoverPreview()
+    {
+        RefreshMonitors();
+        var s = _settingsService.Settings;
+        var mon = _monitors[Math.Clamp(s.SelectedMonitorIndex, 0, _monitors.Count - 1)];
+
+        string prefix = _coordinator.State switch
+        {
+            RecordingState.Recording => Loc.T("正在录制全屏", "Recording Full Screen"),
+            RecordingState.Paused => Loc.T("已暂停录制", "Paused"),
+            _ => Loc.T("当前全屏目标", "Full Screen Target")
+        };
+
+        _targetPreviewOverlay ??= new TargetPreviewOverlay();
+        _targetPreviewOverlay.ShowTarget(
+            mon.PhysicalLeft,
+            mon.PhysicalTop,
+            mon.PhysicalWidth,
+            mon.PhysicalHeight,
+            $"{prefix} · {mon.DisplayLabel}",
+            _coordinator.State,
+            centerBadge: true);
+
+        // Keep toolbar above the preview overlay so hover never flickers
+        Win32.BringToTopmostNoActivate(new WindowInteropHelper(this).Handle);
+    }
+
+    private void ShowWindowHoverPreview()
+    {
+        if (_selectedWindow == null || !Win32.IsWindow(_selectedWindow.Hwnd) || Win32.IsIconic(_selectedWindow.Hwnd))
+            return;
+
+        if (!WindowEnumerationService.TryGetVisibleRect(_selectedWindow.Hwnd, out var rect))
+            return;
+
+        string prefix = _coordinator.State switch
+        {
+            RecordingState.Recording => Loc.T("正在录制窗口", "Recording Window"),
+            RecordingState.Paused => Loc.T("已暂停录制", "Paused"),
+            _ => Loc.T("当前窗口目标", "Window Target")
+        };
+
+        _targetPreviewOverlay ??= new TargetPreviewOverlay();
+        _targetPreviewOverlay.ShowTarget(
+            rect.Left,
+            rect.Top,
+            rect.Width,
+            rect.Height,
+            $"{prefix} · {_selectedWindow.Title} ({rect.Width}×{rect.Height})",
+            _coordinator.State,
+            centerBadge: false);
+
+        Win32.BringToTopmostNoActivate(new WindowInteropHelper(this).Handle);
+    }
+
+    private void HideTargetPreview()
+    {
+        _targetPreviewOverlay?.HidePreview();
     }
 
     private void RegionMode_Click(object sender, RoutedEventArgs e)
     {
         if (_coordinator.State != RecordingState.Idle) return;
+        HideTargetPreview();
         var s = _settingsService.Settings;
 
         if (s.Mode == RecordingMode.Region && _regionOverlay != null && _regionOverlay.IsVisible)
@@ -982,6 +1077,7 @@ public partial class ToolbarWindow : Window
     private void WindowMode_Click(object sender, RoutedEventArgs e)
     {
         if (_coordinator.State != RecordingState.Idle) return;
+        HideTargetPreview();
         ClosePopovers();
         HideRegionOverlay();
 
@@ -1257,6 +1353,7 @@ public partial class ToolbarWindow : Window
 
     private void MinimizeToTray_Click(object sender, RoutedEventArgs e)
     {
+        HideTargetPreview();
         ClosePopovers();
         Hide();
         string hk = Win32.FormatHotkey(_settingsService.Settings.StartStopModifiers, _settingsService.Settings.StartStopKey);
@@ -1291,6 +1388,7 @@ public partial class ToolbarWindow : Window
             await _coordinator.StopAsync();
         }
         try { _regionOverlay?.Close(); } catch { }
+        try { _targetPreviewOverlay?.Close(); } catch { }
         _hotkeyService.Dispose();
         System.Windows.Application.Current.Shutdown();
     }
@@ -1299,6 +1397,7 @@ public partial class ToolbarWindow : Window
     {
         _topmostGuardTimer.Stop();
         _regionOverlay?.Close();
+        _targetPreviewOverlay?.Close();
         _hotkeyService.Dispose();
     }
 }
