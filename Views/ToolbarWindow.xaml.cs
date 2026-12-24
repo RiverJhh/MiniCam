@@ -36,9 +36,11 @@ public partial class ToolbarWindow : Window
     private readonly DispatcherTimer _uiTimer;
     private readonly DispatcherTimer _toastTimer;
     private readonly DispatcherTimer _autoHideTimer;
+    private readonly DispatcherTimer _topmostGuardTimer;
     private string? _toastFilePath;
     private bool _blinkPhase;
     private bool _isExiting;
+    private bool _isModalDialogOpen;
 
     // Edge auto-dock / peek state
     private DockEdge _dockEdge = DockEdge.None;
@@ -88,6 +90,9 @@ public partial class ToolbarWindow : Window
             TryRetractToDockEdge();
         };
 
+        _topmostGuardTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+        _topmostGuardTimer.Tick += (_, _) => ReassertTopmostIfNeeded();
+
         _coordinator.StateChanged += state => Dispatcher.Invoke(() => ApplyRecordingState(state));
         _coordinator.RecordingCompleted += path => Dispatcher.Invoke(() => OnRecordingCompleted(path));
         _coordinator.ErrorOccurred += err => Dispatcher.Invoke(() => ShowToast(err, isError: true));
@@ -108,7 +113,20 @@ public partial class ToolbarWindow : Window
 
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
+        Deactivated += (_, _) => Dispatcher.BeginInvoke(ReassertTopmostIfNeeded);
         Closing += OnToolbarClosing;
+    }
+
+    private void ReassertTopmostIfNeeded()
+    {
+        if (!IsVisible || _isExiting || _isModalDialogOpen) return;
+        if (_audioPopover != null || _settingsPopover != null || _historyPopover != null) return;
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (Win32.NeedsTopmostReassert(hwnd))
+        {
+            Win32.BringToTopmostNoActivate(hwnd);
+        }
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -127,6 +145,7 @@ public partial class ToolbarWindow : Window
         RefreshMonitors();
         RestoreToolbarPosition();
         SyncAllVisuals();
+        _topmostGuardTimer.Start();
 
         // If user closed last time in Region mode, restore the region frame cleanly
         if (_settingsService.Settings.Mode == RecordingMode.Region)
@@ -216,7 +235,11 @@ public partial class ToolbarWindow : Window
 
         var setup = new FfmpegSetupWindow();
         if (IsVisible) setup.Owner = this;
-        bool? ok = setup.ShowDialog();
+        _isModalDialogOpen = true;
+        bool? ok;
+        try { ok = setup.ShowDialog(); }
+        finally { _isModalDialogOpen = false; }
+        ReassertTopmostIfNeeded();
         if (ok == true && setup.InstalledSuccessfully)
         {
             _coordinator.RefreshFfmpegCapabilities();
@@ -789,8 +812,8 @@ public partial class ToolbarWindow : Window
                 physY = Math.Clamp(_dockAnchorCenterY - tabH / 2, mon.PhysicalTop + 16, mon.PhysicalBottom - tabH - 16);
             }
 
-            Win32.SetWindowPos(hwnd, nint.Zero, physX, physY, 0, 0,
-                Win32.SWP_NOSIZE | Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
+            Win32.SetWindowPos(hwnd, Win32.HWND_TOPMOST, physX, physY, 0, 0,
+                Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
         }
     }
 
@@ -849,8 +872,8 @@ public partial class ToolbarWindow : Window
                 physY = Math.Clamp(_dockAnchorCenterY - winH / 2, mon.PhysicalTop, mon.PhysicalBottom - winH);
             }
 
-            Win32.SetWindowPos(hwnd, nint.Zero, physX, physY, 0, 0,
-                Win32.SWP_NOSIZE | Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
+            Win32.SetWindowPos(hwnd, Win32.HWND_TOPMOST, physX, physY, 0, 0,
+                Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
         }
 
         if (animate)
@@ -963,7 +986,11 @@ public partial class ToolbarWindow : Window
         HideRegionOverlay();
 
         var picker = new WindowPickerOverlay(_windowService);
-        bool? picked = picker.ShowDialog();
+        _isModalDialogOpen = true;
+        bool? picked;
+        try { picked = picker.ShowDialog(); }
+        finally { _isModalDialogOpen = false; }
+        ReassertTopmostIfNeeded();
         if (picked == true && picker.SelectedWindow != null)
         {
             _selectedWindow = picker.SelectedWindow;
@@ -1012,10 +1039,8 @@ public partial class ToolbarWindow : Window
             }
             _regionOverlay.SetPhysicalCaptureRect(x, y, w, h);
         }
-        else if (!_regionOverlay.IsVisible)
-        {
-            _regionOverlay.Show();
-        }
+        _regionOverlay?.Show();
+        Win32.BringToTopmostNoActivate(new WindowInteropHelper(this).Handle);
     }
 
     private void HideRegionOverlay()
@@ -1074,6 +1099,7 @@ public partial class ToolbarWindow : Window
         {
             _audioPopover = null;
             _lastAudioPopoverClosed = DateTime.UtcNow;
+            ReassertTopmostIfNeeded();
             ScheduleAutoRetractIfDocked();
         };
         PositionAndShowPopover(_audioPopover, AudioPopoverBtn);
@@ -1159,6 +1185,7 @@ public partial class ToolbarWindow : Window
         {
             _historyPopover = null;
             _lastHistoryPopoverClosed = DateTime.UtcNow;
+            ReassertTopmostIfNeeded();
             ScheduleAutoRetractIfDocked();
         };
         PositionAndShowPopover(_historyPopover, HistoryBtn);
@@ -1184,6 +1211,7 @@ public partial class ToolbarWindow : Window
         {
             _settingsPopover = null;
             _lastSettingsPopoverClosed = DateTime.UtcNow;
+            ReassertTopmostIfNeeded();
             ScheduleAutoRetractIfDocked();
         };
         PositionAndShowPopover(_settingsPopover, SettingsBtn);
@@ -1269,6 +1297,7 @@ public partial class ToolbarWindow : Window
 
     private void OnToolbarClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        _topmostGuardTimer.Stop();
         _regionOverlay?.Close();
         _hotkeyService.Dispose();
     }

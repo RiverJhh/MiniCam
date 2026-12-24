@@ -12,7 +12,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>MiniCam</AssemblyName>
     <RootNamespace>MiniCam</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <Product>MiniCam</Product>
     <Description>Ultra-minimal floating screen recorder powered by GPU capture &amp; NVENC</Description>
   </PropertyGroup>

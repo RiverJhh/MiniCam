@@ -9,9 +9,13 @@ internal static class Win32
     public const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
 
     public const int GWL_EXSTYLE = -20;
+    public const int WS_EX_TOPMOST = 0x00000008;
     public const int WS_EX_TRANSPARENT = 0x00000020;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
     public const int WS_EX_NOACTIVATE = 0x08000000;
+
+    public const uint GW_HWNDPREV = 3;
+    public static readonly nint HWND_TOPMOST = new(-1);
 
     public const int WM_HOTKEY = 0x0312;
     public const int WM_NCHITTEST = 0x0084;
@@ -122,6 +126,9 @@ internal static class Win32
     public static extern bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
 
     [DllImport("user32.dll")]
+    public static extern nint GetWindow(nint hWnd, uint uCmd);
+
+    [DllImport("user32.dll")]
     public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, nint lParam);
 
     [DllImport("user32.dll")]
@@ -201,6 +208,66 @@ internal static class Win32
         if (noActivate)
             exStyle |= WS_EX_NOACTIVATE;
         SetWindowLong(hwnd, GWL_EXSTYLE, exStyle);
+    }
+
+    public static void BringToTopmostNoActivate(nint hwnd)
+    {
+        if (hwnd == nint.Zero) return;
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
+    /// <summary>
+    /// Returns true if WS_EX_TOPMOST was stripped or another process's visible non-menu window
+    /// currently sits above <paramref name="hwnd"/> and overlaps its screen bounds.
+    /// </summary>
+    public static bool NeedsTopmostReassert(nint hwnd)
+    {
+        if (hwnd == nint.Zero || !IsWindowVisible(hwnd))
+            return false;
+
+        int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+        if ((exStyle & WS_EX_TOPMOST) == 0)
+            return true;
+
+        if (!GetWindowRect(hwnd, out var myRect) || myRect.Width <= 0 || myRect.Height <= 0)
+            return false;
+
+        uint myPid = (uint)Environment.ProcessId;
+        var classSb = new StringBuilder(64);
+        nint prev = GetWindow(hwnd, GW_HWNDPREV);
+        int safety = 0;
+
+        while (prev != nint.Zero && safety++ < 64)
+        {
+            if (IsWindowVisible(prev))
+            {
+                GetWindowThreadProcessId(prev, out uint pid);
+                if (pid != myPid && pid != 0 &&
+                    GetWindowRect(prev, out var r) &&
+                    r.Width > 0 && r.Height > 0 &&
+                    r.Left < myRect.Right && r.Right > myRect.Left &&
+                    r.Top < myRect.Bottom && r.Bottom > myRect.Top)
+                {
+                    // Skip cloaked UWP windows, click-through overlays, and transient menus/tooltips
+                    int prevEx = GetWindowLong(prev, GWL_EXSTYLE);
+                    bool cloaked = DwmGetWindowAttribute(prev, DWMWA_CLOAKED, out int cVal, sizeof(int)) == 0 && cVal != 0;
+                    if (!cloaked && (prevEx & WS_EX_TRANSPARENT) == 0)
+                    {
+                        classSb.Clear();
+                        GetClassName(prev, classSb, classSb.Capacity);
+                        string cls = classSb.ToString();
+                        if (cls != "#32768" && cls != "tooltips_class32")
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            prev = GetWindow(prev, GW_HWNDPREV);
+        }
+
+        return false;
     }
 
     public static string FormatHotkey(uint modifiers, uint vk)
