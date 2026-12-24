@@ -1,0 +1,188 @@
+<Window x:Class="MiniCam.Views.RegionFreeSelectOverlay"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="False"
+        Background="#FF0E1016"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        Cursor="Cross"
+        SnapsToDevicePixels="True"
+        UseLayoutRounding="True">
+    <Canvas x:Name="RootCanvas" ClipToBounds="True">
+        <!-- Full-desktop frozen GPU texture (AllowsTransparency=False => 100% DirectX GPU accelerated, 0 UpdateLayeredWindow lag!) -->
+        <Image x:Name="BackdropImage"
+               Canvas.Left="0"
+               Canvas.Top="0"
+               Stretch="Fill"
+               RenderOptions.BitmapScalingMode="NearestNeighbor"
+               IsHitTestVisible="False"/>
+
+        <!-- 4-rectangle dim scrim forming a bright un-dimmed cutout hole for the active selection -->
+        <Rectangle x:Name="DimTop" Fill="#5C000000" IsHitTestVisible="False"/>
+        <Rectangle x:Name="DimBottom" Fill="#5C000000" IsHitTestVisible="False" Visibility="Collapsed"/>
+        <Rectangle x:Name="DimLeft" Fill="#5C000000" IsHitTestVisible="False" Visibility="Collapsed"/>
+        <Rectangle x:Name="DimRight" Fill="#5C000000" IsHitTestVisible="False" Visibility="Collapsed"/>
+
+        <!-- Full-monitor precision crosshair alignment lines -->
+        <Line x:Name="CrossH"
+              Stroke="#8838BDF8"
+              StrokeThickness="1"
+              StrokeDashArray="4 3"
+              IsHitTestVisible="False"
+              SnapsToDevicePixels="True"/>
+        <Line x:Name="CrossV"
+              Stroke="#8838BDF8"
+              StrokeThickness="1"
+              StrokeDashArray="4 3"
+              IsHitTestVisible="False"
+              SnapsToDevicePixels="True"/>
+
+        <!-- Crisp 2px outer selection border (sits strictly outside selected pixels) -->
+        <Border x:Name="SelectionBorder"
+                BorderBrush="#FF38BDF8"
+                BorderThickness="2"
+                Background="Transparent"
+                IsHitTestVisible="False"
+                Visibility="Collapsed"/>
+
+        <!-- Live W x H badge anchored beside selection -->
+        <Border x:Name="SizeBadge"
+                Background="#EC151821"
+                BorderBrush="#FF38BDF8"
+                BorderThickness="1"
+                CornerRadius="5"
+                Padding="7,3"
+                IsHitTestVisible="False"
+                Visibility="Collapsed">
+            <TextBlock x:Name="SizeBadgeText"
+                       Text="1280 × 720"
+                       Foreground="#FFF4F4F6"
+                       FontFamily="Consolas, Segoe UI"
+                       FontSize="12"
+                       FontWeight="SemiBold"/>
+        </Border>
+
+        <!-- Embedded GPU 14x Pixel Magnifier Card (zero extra Win32 window, zero BitBlt, ~0.002ms RAM read!) -->
+        <Border x:Name="MagCard"
+                Background="#F5151821"
+                BorderBrush="#CC38BDF8"
+                BorderThickness="1.5"
+                CornerRadius="8"
+                Padding="5"
+                IsHitTestVisible="False"
+                SnapsToDevicePixels="True">
+            <StackPanel>
+                <Border CornerRadius="4"
+                        ClipToBounds="True"
+                        BorderBrush="#38FFFFFF"
+                        BorderThickness="1"
+                        Width="240"
+                        Height="184">
+                    <Grid Width="238" Height="182" SnapsToDevicePixels="True">
+                        <Image x:Name="MagZoomImage"
+                               Width="238"
+                               Height="182"
+                               Stretch="Fill"
+                               RenderOptions.BitmapScalingMode="NearestNeighbor"
+                               SnapsToDevicePixels="True"/>
+
+                        <Canvas x:Name="MagOverlayCanvas"
+                                Width="238"
+                                Height="182"
+                                IsHitTestVisible="False"
+                                SnapsToDevicePixels="True">
+                            <Rectangle Canvas.Left="0" Canvas.Top="84" Width="112" Height="14" Fill="#3038BDF8"/>
+                            <Rectangle Canvas.Left="126" Canvas.Top="84" Width="112" Height="14" Fill="#3038BDF8"/>
+                            <Rectangle Canvas.Left="112" Canvas.Top="0" Width="14" Height="84" Fill="#3038BDF8"/>
+                            <Rectangle Canvas.Left="112" Canvas.Top="98" Width="14" Height="84" Fill="#3038BDF8"/>
+
+                            <Path x:Name="MagBoundaryGuide"
+                                  Stroke="#FF38BDF8"
+                                  StrokeThickness="2.2"
+                                  Visibility="Collapsed"/>
+
+                            <Rectangle Canvas.Left="110.5"
+                                       Canvas.Top="82.5"
+                                       Width="17"
+                                       Height="17"
+                                       Stroke="#CC000000"
+                                       StrokeThickness="1.2"
+                                       Fill="Transparent"/>
+                            <Rectangle Canvas.Left="111.5"
+                                       Canvas.Top="83.5"
+                                       Width="15"
+                                       Height="15"
+                                       Stroke="#FFFFFFFF"
+                                       StrokeThickness="1.3"
+                                       Fill="Transparent"/>
+                        </Canvas>
+                    </Grid>
+                </Border>
+
+                <StackPanel Margin="3,6,3,1">
+                    <DockPanel LastChildFill="False">
+                        <TextBlock x:Name="MagSizeText"
+                                   DockPanel.Dock="Left"
+                                   Text="像素对齐"
+                                   Foreground="#FF38BDF8"
+                                   FontFamily="Consolas, Segoe UI"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"/>
+                        <TextBlock x:Name="MagCoordText"
+                                   DockPanel.Dock="Right"
+                                   Text="(0, 0)"
+                                   Foreground="#FFE4E4E7"
+                                   FontFamily="Consolas, Segoe UI"
+                                   FontSize="11"/>
+                    </DockPanel>
+
+                    <DockPanel LastChildFill="False" Margin="0,3,0,0">
+                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border x:Name="MagColorSwatch"
+                                    Width="11"
+                                    Height="11"
+                                    CornerRadius="2"
+                                    BorderBrush="#88FFFFFF"
+                                    BorderThickness="0.8"
+                                    Margin="0,0,6,0"
+                                    VerticalAlignment="Center"/>
+                            <TextBlock x:Name="MagHexText"
+                                       Text="#000000"
+                                       Foreground="#FFA1A1AA"
+                                       FontFamily="Consolas, Segoe UI"
+                                       FontSize="10.5"
+                                       VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <TextBlock x:Name="MagHintBadge"
+                                   DockPanel.Dock="Right"
+                                   Text=""
+                                   Foreground="#FF94A3B8"
+                                   FontFamily="Segoe UI, Microsoft YaHei UI"
+                                   FontSize="10.5"
+                                   VerticalAlignment="Center"/>
+                    </DockPanel>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Compact instruction banner positioned at top-center of active monitor -->
+        <Border x:Name="HintBanner"
+                Background="#EC151821"
+                BorderBrush="#7738BDF8"
+                BorderThickness="1"
+                CornerRadius="16"
+                Padding="14,6"
+                IsHitTestVisible="False">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Ellipse x:Name="HintDot" Width="7" Height="7" Fill="#FF38BDF8" Margin="0,0,8,0"/>
+                <TextBlock x:Name="HintText"
+                           Foreground="#FFF4F4F6"
+                           FontFamily="Segoe UI, Microsoft YaHei UI"
+                           FontSize="12"
+                           FontWeight="Medium"/>
+            </StackPanel>
+        </Border>
+    </Canvas>
+</Window>

@@ -20,17 +20,50 @@ public partial class RegionOverlayWindow : Window
     private bool _excludeFromCapture;
     private bool _isRecordingLocked;
     private HwndSource? _hwndSource;
+    private PixelMagnifierWindow? _magnifier;
+    private UIElement? _dragCaptureTarget;
+    private bool _dragDirty;
+    private bool _dragRenderingHooked;
+    private int _dragHeaderPx;
+    private int _dragBx;
+    private int _dragBy;
+    private int _dragMinWinW;
+    private int _dragMinWinH;
+    private int _lastDragCurX = int.MinValue;
+    private int _lastDragCurY = int.MinValue;
 
     public event Action? FrameClosedByUser;
+    public event Action? ReselectRequested;
     public event Action<RegionCaptureRect>? RegionChanged;
 
     public RegionOverlayWindow()
     {
         InitializeComponent();
+        RefreshLanguage();
+        Loc.LanguageChanged += OnLanguageChanged;
         SourceInitialized += OnSourceInitialized;
-        Closed += (_, _) => _hwndSource?.RemoveHook(WndProc);
+        Closed += (_, _) =>
+        {
+            Loc.LanguageChanged -= OnLanguageChanged;
+            UnhookDragRendering();
+            _hwndSource?.RemoveHook(WndProc);
+            try { _magnifier?.Close(); } catch { }
+            _magnifier = null;
+        };
         SizeChanged += (_, _) => UpdateReadout();
         LocationChanged += (_, _) => UpdateReadout();
+    }
+
+    private void OnLanguageChanged()
+    {
+        Dispatcher.BeginInvoke(RefreshLanguage);
+    }
+
+    private void RefreshLanguage()
+    {
+        ReselectBtnText.Text = Loc.T("重选", "Reselect");
+        ReselectBtn.ToolTip = Loc.T("两点自由框选新区域", "Freely pick a new region (two-click)");
+        HideFrameBtn.ToolTip = Loc.T("隐藏选区框", "Hide region frame");
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -136,6 +169,10 @@ public partial class RegionOverlayWindow : Window
     public void SetRecordingVisualState(bool isRecording, bool isPaused = false)
     {
         _isRecordingLocked = isRecording || isPaused;
+        if (_isRecordingLocked)
+        {
+            FinishPhysicalDrag(notifyChanged: false);
+        }
 
         // Completely disable hit-testing across the entire overlay & collapse all resize/drag handles
         RootGrid.IsHitTestVisible = !_isRecordingLocked;
@@ -184,7 +221,7 @@ public partial class RegionOverlayWindow : Window
 
     private void UpdateReadout()
     {
-        if (!IsLoaded) return;
+        if (!IsLoaded || _dragMode != null) return;
         var rect = GetPhysicalCaptureRect();
         SizeReadout.Text = $"{rect.PhysicalWidth} × {rect.PhysicalHeight}";
     }
@@ -192,9 +229,19 @@ public partial class RegionOverlayWindow : Window
     private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (_isRecordingLocked) return;
-        if (e.OriginalSource is System.Windows.Controls.Button) return;
+        if (IsInsideButton(e.OriginalSource as DependencyObject)) return;
         BeginPhysicalDrag("MOVE", (UIElement)sender);
         e.Handled = true;
+    }
+
+    private static bool IsInsideButton(DependencyObject? source)
+    {
+        while (source != null)
+        {
+            if (source is System.Windows.Controls.Primitives.ButtonBase) return true;
+            source = VisualTreeHelper.GetParent(source);
+        }
+        return false;
     }
 
     private void Resize_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -212,20 +259,71 @@ public partial class RegionOverlayWindow : Window
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == nint.Zero || !Win32.GetWindowRect(hwnd, out _dragStartRect)) return;
 
+        var dpi = VisualTreeHelper.GetDpi(this);
+        _dragHeaderPx = (int)Math.Round(HeaderHeightDip * dpi.DpiScaleY);
+        _dragBx = (int)Math.Round(BorderThicknessDip * dpi.DpiScaleX);
+        _dragBy = (int)Math.Round(BorderThicknessDip * dpi.DpiScaleY);
+        _dragMinWinW = MinCaptureWidthPx + _dragBx * 2;
+        _dragMinWinH = MinCaptureHeightPx + _dragHeaderPx + _dragBy * 2;
+
         Win32.GetCursorPos(out _dragStartCursor);
+        _lastDragCurX = int.MinValue;
+        _lastDragCurY = int.MinValue;
         _dragMode = mode;
+        _dragCaptureTarget = captureTarget;
         captureTarget.CaptureMouse();
         captureTarget.MouseMove += OnDragMouseMove;
         captureTarget.MouseLeftButtonUp += OnDragMouseUp;
+        captureTarget.LostMouseCapture += OnDragLostCapture;
+
+        if (_dragMode != "MOVE")
+        {
+            // Exclude the frame from capture, wait 1 DWM frame (~8ms), then grab ONE fast monitor snapshot into RAM
+            // so the 14x magnifier reads pixels in ~0.002ms with zero BitBlt DWM stalls during the entire drag!
+            Win32.SetExcludeFromCapture(hwnd, true);
+            try { Win32.DwmFlush(); Win32.DwmFlush(); } catch { }
+            var snap = DesktopSnapshot.CaptureMonitorAt(_dragStartCursor.X, _dragStartCursor.Y);
+            _magnifier ??= new PixelMagnifierWindow();
+            _magnifier.AttachSnapshot(snap);
+            UpdateDragMagnifier(_dragStartRect.Left, _dragStartRect.Top, _dragStartRect.Right, _dragStartRect.Bottom, _dragStartCursor);
+        }
+
+        HookDragRendering();
+    }
+
+    private void HookDragRendering()
+    {
+        if (_dragRenderingHooked) return;
+        _dragRenderingHooked = true;
+        CompositionTarget.Rendering += OnDragRendering;
+    }
+
+    private void UnhookDragRendering()
+    {
+        if (!_dragRenderingHooked) return;
+        _dragRenderingHooked = false;
+        CompositionTarget.Rendering -= OnDragRendering;
     }
 
     private void OnDragMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
         if (_dragMode == null) return;
+        // Coalesce high-polling-rate mouse moves to display vsync
+        _dragDirty = true;
+    }
+
+    private void OnDragRendering(object? sender, EventArgs e)
+    {
+        if (!_dragDirty || _dragMode == null) return;
+        _dragDirty = false;
+
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == nint.Zero) return;
+        if (!Win32.GetCursorPos(out var cur)) return;
+        if (cur.X == _lastDragCurX && cur.Y == _lastDragCurY) return;
+        _lastDragCurX = cur.X;
+        _lastDragCurY = cur.Y;
 
-        Win32.GetCursorPos(out var cur);
         int dx = cur.X - _dragStartCursor.X;
         int dy = cur.Y - _dragStartCursor.Y;
 
@@ -233,10 +331,6 @@ public partial class RegionOverlayWindow : Window
         int top = _dragStartRect.Top;
         int right = _dragStartRect.Right;
         int bottom = _dragStartRect.Bottom;
-
-        var dpi = VisualTreeHelper.GetDpi(this);
-        int minWinW = MinCaptureWidthPx + (int)Math.Round(BorderThicknessDip * 2 * dpi.DpiScaleX);
-        int minWinH = MinCaptureHeightPx + (int)Math.Round((HeaderHeightDip + BorderThicknessDip * 2) * dpi.DpiScaleY);
 
         if (_dragMode == "MOVE")
         {
@@ -247,27 +341,105 @@ public partial class RegionOverlayWindow : Window
         }
         else
         {
-            if (_dragMode.Contains('L')) left = Math.Min(right - minWinW, left + dx);
-            if (_dragMode.Contains('R')) right = Math.Max(left + minWinW, right + dx);
-            if (_dragMode.Contains('T')) top = Math.Min(bottom - minWinH, top + dy);
-            if (_dragMode.Contains('B')) bottom = Math.Max(top + minWinH, bottom + dy);
+            if (_dragMode.Contains('L')) left = Math.Min(right - _dragMinWinW, left + dx);
+            if (_dragMode.Contains('R')) right = Math.Max(left + _dragMinWinW, right + dx);
+            if (_dragMode.Contains('T')) top = Math.Min(bottom - _dragMinWinH, top + dy);
+            if (_dragMode.Contains('B')) bottom = Math.Max(top + _dragMinWinH, bottom + dy);
         }
 
         Win32.SetWindowPos(hwnd, new nint(-1), left, top, right - left, bottom - top, Win32.SWP_NOACTIVATE);
-        UpdateReadout();
+
+        int capW = Math.Max(MinCaptureWidthPx, ((right - _dragBx) - (left + _dragBx)) & ~1);
+        int capH = Math.Max(MinCaptureHeightPx, ((bottom - _dragBy) - (top + _dragHeaderPx + _dragBy)) & ~1);
+        SizeReadout.Text = $"{capW} × {capH}";
+
+        if (_dragMode != "MOVE")
+        {
+            UpdateDragMagnifier(left, top, right, bottom, cur);
+        }
+    }
+
+    private void UpdateDragMagnifier(int winLeft, int winTop, int winRight, int winBottom, Win32.POINT cur)
+    {
+        if (_dragMode == null || _dragMode == "MOVE") return;
+
+        int capLeft = winLeft + _dragBx;
+        int capTop = winTop + _dragHeaderPx + _dragBy;
+        int capRightExcl = winRight - _dragBx;
+        int capBottomExcl = winBottom - _dragBy;
+        int capW = Math.Max(MinCaptureWidthPx, (capRightExcl - capLeft) & ~1);
+        int capH = Math.Max(MinCaptureHeightPx, (capBottomExcl - capTop) & ~1);
+
+        int sampleX = _dragMode switch
+        {
+            "L" or "TL" or "BL" => capLeft,
+            "R" or "TR" or "BR" => capRightExcl - 1,
+            _ => cur.X
+        };
+        int sampleY = _dragMode switch
+        {
+            "T" or "TL" or "TR" => capTop,
+            "B" or "BL" or "BR" => capBottomExcl - 1,
+            _ => cur.Y
+        };
+
+        _magnifier ??= new PixelMagnifierWindow();
+        _magnifier.UpdateView(sampleX, sampleY, cur.X, cur.Y, capW, capH, guideMode: _dragMode);
     }
 
     private void OnDragMouseUp(object sender, MouseButtonEventArgs e)
     {
-        if (sender is UIElement el)
+        FinishPhysicalDrag(notifyChanged: true);
+    }
+
+    private void OnDragLostCapture(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        FinishPhysicalDrag(notifyChanged: true);
+    }
+
+    private void FinishPhysicalDrag(bool notifyChanged)
+    {
+        if (_dragMode == null) return;
+        if (_dragDirty)
         {
+            OnDragRendering(null, EventArgs.Empty);
+        }
+        bool wasResize = _dragMode != "MOVE";
+        _dragDirty = false;
+        UnhookDragRendering();
+        _dragMode = null;
+
+        if (_dragCaptureTarget != null)
+        {
+            var el = _dragCaptureTarget;
+            _dragCaptureTarget = null;
             el.MouseMove -= OnDragMouseMove;
             el.MouseLeftButtonUp -= OnDragMouseUp;
-            el.ReleaseMouseCapture();
+            el.LostMouseCapture -= OnDragLostCapture;
+            if (el.IsMouseCaptured) el.ReleaseMouseCapture();
         }
-        _dragMode = null;
+
+        if (wasResize)
+        {
+            _magnifier?.HideMagnifier();
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != nint.Zero)
+            {
+                Win32.SetExcludeFromCapture(hwnd, _excludeFromCapture);
+            }
+        }
+
         UpdateReadout();
-        RegionChanged?.Invoke(GetPhysicalCaptureRect());
+        if (notifyChanged)
+        {
+            RegionChanged?.Invoke(GetPhysicalCaptureRect());
+        }
+    }
+
+    private void Reselect_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isRecordingLocked) return;
+        ReselectRequested?.Invoke();
     }
 
     private void Preset720_Click(object sender, RoutedEventArgs e) => ApplyCenteredPreset(1280, 720);

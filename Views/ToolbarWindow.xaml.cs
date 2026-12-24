@@ -1116,6 +1116,7 @@ public partial class ToolbarWindow : Window
             {
                 // Keep Region mode selected or allow easy re-open by clicking Region icon
             };
+            _regionOverlay.ReselectRequested += OnRegionReselectRequested;
             _regionOverlay.Show();
 
             // Ensure restored region fits cleanly on a monitor (prevents overflowing 1080p screens)
@@ -1145,6 +1146,53 @@ public partial class ToolbarWindow : Window
         {
             _regionOverlay.Hide();
         }
+    }
+
+    private void OnRegionReselectRequested()
+    {
+        if (_coordinator.State != RecordingState.Idle || _regionOverlay == null) return;
+        HideTargetPreview();
+        ClosePopovers();
+        _regionOverlay.Hide();
+
+        // Temporarily exclude toolbar from capture, wait 1 DWM frame so hidden region frame is gone,
+        // then capture ONE clean full-desktop snapshot for silky 144fps GPU selection!
+        var toolbarHwnd = new WindowInteropHelper(this).Handle;
+        Win32.SetExcludeFromCapture(toolbarHwnd, true);
+        try { Win32.DwmFlush(); Win32.DwmFlush(); } catch { }
+        var snapshot = DesktopSnapshot.CaptureVirtualDesktop();
+
+        var selector = new RegionFreeSelectOverlay(snapshot);
+        _isModalDialogOpen = true;
+        bool? picked;
+        try
+        {
+            picked = selector.ShowDialog();
+        }
+        finally
+        {
+            _isModalDialogOpen = false;
+            ApplyCaptureExclusion(_coordinator.State != RecordingState.Idle);
+        }
+
+        if (picked == true && selector.SelectedRegion is { } r)
+        {
+            var s = _settingsService.Settings;
+            s.RegionX = r.PhysicalLeft;
+            s.RegionY = r.PhysicalTop;
+            s.RegionWidth = r.PhysicalWidth;
+            s.RegionHeight = r.PhysicalHeight;
+            _settingsService.Save();
+
+            _regionOverlay.Show();
+            _regionOverlay.SetPhysicalCaptureRect(r.PhysicalLeft, r.PhysicalTop, r.PhysicalWidth, r.PhysicalHeight);
+        }
+        else
+        {
+            _regionOverlay.Show();
+        }
+
+        Win32.BringToTopmostNoActivate(toolbarHwnd);
     }
 
     // ==================== Audio Controls ====================

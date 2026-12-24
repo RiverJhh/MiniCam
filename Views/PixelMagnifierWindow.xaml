@@ -1,0 +1,116 @@
+<Window x:Class="MiniCam.Views.PixelMagnifierWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="False"
+        Background="#FF151821"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        ResizeMode="NoResize"
+        SizeToContent="WidthAndHeight"
+        IsHitTestVisible="False"
+        SnapsToDevicePixels="True"
+        UseLayoutRounding="True">
+    <Border Background="#FF151821"
+            BorderBrush="#CC38BDF8"
+            BorderThickness="1.5"
+            Padding="5">
+        <StackPanel>
+            <!-- Pixel-exact 14x NearestNeighbor Zoom Viewport (17 x 13 pixels @ 14x = 238 x 182 DIP) -->
+            <Border BorderBrush="#38FFFFFF"
+                    BorderThickness="1"
+                    Width="240"
+                    Height="184">
+                <Grid Width="238" Height="182" SnapsToDevicePixels="True">
+                    <Image x:Name="ZoomImage"
+                           Width="238"
+                           Height="182"
+                           Stretch="Fill"
+                           RenderOptions.BitmapScalingMode="NearestNeighbor"
+                           SnapsToDevicePixels="True"/>
+
+                    <!-- Crisp pixel grid + center reticle + active boundary guide -->
+                    <Canvas x:Name="OverlayCanvas"
+                            Width="238"
+                            Height="182"
+                            IsHitTestVisible="False"
+                            SnapsToDevicePixels="True">
+                        <!-- Crosshair translucent bands along center row (row 6 => y=84..98) & center col (col 8 => x=112..126) -->
+                        <Rectangle Canvas.Left="0" Canvas.Top="84" Width="112" Height="14" Fill="#3038BDF8"/>
+                        <Rectangle Canvas.Left="126" Canvas.Top="84" Width="112" Height="14" Fill="#3038BDF8"/>
+                        <Rectangle Canvas.Left="112" Canvas.Top="0" Width="14" Height="84" Fill="#3038BDF8"/>
+                        <Rectangle Canvas.Left="112" Canvas.Top="98" Width="14" Height="84" Fill="#3038BDF8"/>
+
+                        <!-- Active boundary edge/corner highlight path (dynamically set for TL/TR/BL/BR/L/R/T/B) -->
+                        <Path x:Name="BoundaryGuidePath"
+                              Stroke="#FF38BDF8"
+                              StrokeThickness="2.2"
+                              Visibility="Collapsed"/>
+
+                        <!-- High-contrast dual-stroke center pixel outline (crisp on both pure black & pure white) -->
+                        <Rectangle Canvas.Left="110.5"
+                                   Canvas.Top="82.5"
+                                   Width="17"
+                                   Height="17"
+                                   Stroke="#CC000000"
+                                   StrokeThickness="1.2"
+                                   Fill="Transparent"/>
+                        <Rectangle Canvas.Left="111.5"
+                                   Canvas.Top="83.5"
+                                   Width="15"
+                                   Height="15"
+                                   Stroke="#FFFFFFFF"
+                                   StrokeThickness="1.3"
+                                   Fill="Transparent"/>
+                    </Canvas>
+                </Grid>
+            </Border>
+
+            <!-- Compact Precision Readout Footer -->
+            <StackPanel Margin="3,6,3,1">
+                <DockPanel LastChildFill="False">
+                    <TextBlock x:Name="SizeText"
+                               DockPanel.Dock="Left"
+                               Text="1920 × 1080"
+                               Foreground="#FF38BDF8"
+                               FontFamily="Consolas, Segoe UI"
+                               FontSize="12"
+                               FontWeight="SemiBold"/>
+                    <TextBlock x:Name="CoordText"
+                               DockPanel.Dock="Right"
+                               Text="(0, 0)"
+                               Foreground="#FFE4E4E7"
+                               FontFamily="Consolas, Segoe UI"
+                               FontSize="11"/>
+                </DockPanel>
+
+                <DockPanel LastChildFill="False" Margin="0,3,0,0">
+                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border x:Name="ColorSwatch"
+                                Width="11"
+                                Height="11"
+                                CornerRadius="2"
+                                BorderBrush="#88FFFFFF"
+                                BorderThickness="0.8"
+                                Margin="0,0,6,0"
+                                VerticalAlignment="Center"/>
+                        <TextBlock x:Name="HexText"
+                                   Text="#000000"
+                                   Foreground="#FFA1A1AA"
+                                   FontFamily="Consolas, Segoe UI"
+                                   FontSize="10.5"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <TextBlock x:Name="HintBadge"
+                               DockPanel.Dock="Right"
+                               Text=""
+                               Foreground="#FF94A3B8"
+                               FontFamily="Segoe UI, Microsoft YaHei UI"
+                               FontSize="10.5"
+                               VerticalAlignment="Center"/>
+                </DockPanel>
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>
