@@ -27,16 +27,19 @@ public sealed class TrayIconService : IDisposable
     public TrayIconService()
     {
         _idleIcon = LoadEmbeddedAppIcon() ?? CreateBrandIcon(
-            Color.FromArgb(255, 88, 82),
-            Color.FromArgb(182, 18, 52),
+            Color.FromArgb(56, 189, 248),
+            Color.FromArgb(2, 132, 199),
+            Color.FromArgb(239, 68, 68),
             TrayIconGlyph.IdleDot);
         _recordingIcon = CreateBrandIcon(
-            Color.FromArgb(255, 68, 62),
-            Color.FromArgb(170, 12, 36),
+            Color.FromArgb(255, 92, 84),
+            Color.FromArgb(220, 38, 38),
+            Color.FromArgb(255, 78, 72),
             TrayIconGlyph.RecordingStop);
         _pausedIcon = CreateBrandIcon(
-            Color.FromArgb(248, 172, 24),
-            Color.FromArgb(194, 96, 8),
+            Color.FromArgb(251, 191, 36),
+            Color.FromArgb(217, 119, 6),
+            Color.FromArgb(251, 191, 36),
             TrayIconGlyph.PausedBars);
 
         var menu = new ContextMenuStrip();
@@ -139,7 +142,7 @@ public sealed class TrayIconService : IDisposable
         }
     }
 
-    private static Icon CreateBrandIcon(Color topColor, Color bottomColor, TrayIconGlyph glyph)
+    private static Icon CreateBrandIcon(Color frameTop, Color frameBottom, Color centerColor, TrayIconGlyph glyph)
     {
         using var bmp = new Bitmap(32, 32);
         using (var g = Graphics.FromImage(bmp))
@@ -148,40 +151,43 @@ public sealed class TrayIconService : IDisposable
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.Clear(Color.Transparent);
 
-            // Vibrant crimson/amber rounded squircle matching Option B MiniCam.ico
-            using var tilePath = CreateRoundedRect(1.5f, 1.5f, 29f, 29f, 7.5f);
-            using var bgBrush = new LinearGradientBrush(
-                new RectangleF(1f, 1f, 30f, 30f), topColor, bottomColor, LinearGradientMode.Vertical);
-            g.FillPath(bgBrush, tilePath);
+            // Frameless E2 silhouette: transparent outer, dark obsidian screen interior, state-colored bezel
+            using var screenPath = CreateRoundedRect(2.0f, 4.2f, 28.0f, 23.6f, 6.0f);
+            using var screenFill = new LinearGradientBrush(
+                new RectangleF(2f, 4f, 28f, 24f),
+                Color.FromArgb(34, 38, 52),
+                Color.FromArgb(18, 20, 28),
+                LinearGradientMode.Vertical);
+            g.FillPath(screenFill, screenPath);
 
-            using var rimPen = new Pen(Color.FromArgb(55, 255, 255, 255), 1.0f);
-            g.DrawPath(rimPen, tilePath);
-
-            // Crisp pure-white rounded screen frame matching Option B silhouette
-            using var framePath = CreateRoundedRect(6.2f, 8.2f, 19.6f, 15.6f, 3.6f);
-            using var framePen = new Pen(Color.FromArgb(246, 248, 252), 2.5f)
+            using var bezelBrush = new LinearGradientBrush(
+                new RectangleF(1f, 3f, 30f, 26f),
+                frameTop,
+                frameBottom,
+                LinearGradientMode.ForwardDiagonal);
+            using var bezelPen = new Pen(bezelBrush, 2.8f)
             {
                 LineJoin = LineJoin.Round
             };
-            g.DrawPath(framePen, framePath);
+            g.DrawPath(bezelPen, screenPath);
 
-            using var glyphBrush = new SolidBrush(Color.FromArgb(250, 252, 255));
+            using var glyphBrush = new SolidBrush(centerColor);
             switch (glyph)
             {
                 case TrayIconGlyph.RecordingStop:
-                    using (var stopPath = CreateRoundedRect(12.2f, 12.2f, 7.6f, 7.6f, 1.6f))
+                    using (var stopPath = CreateRoundedRect(11.4f, 11.4f, 9.2f, 9.2f, 2.0f))
                         g.FillPath(glyphBrush, stopPath);
                     break;
                 case TrayIconGlyph.PausedBars:
-                    using (var leftBar = CreateRoundedRect(12.4f, 12.0f, 2.7f, 8.0f, 1.0f))
-                    using (var rightBar = CreateRoundedRect(16.9f, 12.0f, 2.7f, 8.0f, 1.0f))
+                    using (var leftBar = CreateRoundedRect(11.6f, 11.2f, 3.2f, 9.6f, 1.1f))
+                    using (var rightBar = CreateRoundedRect(17.2f, 11.2f, 3.2f, 9.6f, 1.1f))
                     {
                         g.FillPath(glyphBrush, leftBar);
                         g.FillPath(glyphBrush, rightBar);
                     }
                     break;
                 default:
-                    g.FillEllipse(glyphBrush, 12.2f, 12.2f, 7.6f, 7.6f);
+                    g.FillEllipse(glyphBrush, 10.6f, 10.6f, 10.8f, 10.8f);
                     break;
             }
         }
