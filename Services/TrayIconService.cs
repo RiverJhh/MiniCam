@@ -26,9 +26,18 @@ public sealed class TrayIconService : IDisposable
 
     public TrayIconService()
     {
-        _idleIcon = CreateCircleIcon(Color.FromArgb(229, 57, 53), Color.FromArgb(245, 245, 247), filledCenter: false);
-        _recordingIcon = CreateCircleIcon(Color.FromArgb(239, 68, 68), Color.FromArgb(254, 202, 202), filledCenter: true);
-        _pausedIcon = CreateCircleIcon(Color.FromArgb(245, 158, 11), Color.FromArgb(254, 243, 199), filledCenter: true);
+        _idleIcon = LoadEmbeddedAppIcon() ?? CreateBrandIcon(
+            Color.FromArgb(255, 88, 82),
+            Color.FromArgb(182, 18, 52),
+            TrayIconGlyph.IdleDot);
+        _recordingIcon = CreateBrandIcon(
+            Color.FromArgb(255, 68, 62),
+            Color.FromArgb(170, 12, 36),
+            TrayIconGlyph.RecordingStop);
+        _pausedIcon = CreateBrandIcon(
+            Color.FromArgb(248, 172, 24),
+            Color.FromArgb(194, 96, 8),
+            TrayIconGlyph.PausedBars);
 
         var menu = new ContextMenuStrip();
         _showMenuItem = new ToolStripMenuItem();
@@ -112,25 +121,69 @@ public sealed class TrayIconService : IDisposable
         }
     }
 
-    private static Icon CreateCircleIcon(Color accent, Color ring, bool filledCenter)
+    private enum TrayIconGlyph { IdleDot, RecordingStop, PausedBars }
+
+    private static Icon? LoadEmbeddedAppIcon()
+    {
+        try
+        {
+            var info = System.Windows.Application.GetResourceStream(
+                new Uri("pack://application:,,,/Resources/MiniCam.ico", UriKind.Absolute));
+            if (info?.Stream is null) return null;
+            using var stream = info.Stream;
+            return new Icon(stream, 32, 32);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static Icon CreateBrandIcon(Color topColor, Color bottomColor, TrayIconGlyph glyph)
     {
         using var bmp = new Bitmap(32, 32);
         using (var g = Graphics.FromImage(bmp))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.Clear(Color.Transparent);
 
-            using var bgBrush = new SolidBrush(Color.FromArgb(24, 24, 30));
-            g.FillEllipse(bgBrush, 1, 1, 30, 30);
+            // Vibrant crimson/amber rounded squircle matching Option B MiniCam.ico
+            using var tilePath = CreateRoundedRect(1.5f, 1.5f, 29f, 29f, 7.5f);
+            using var bgBrush = new LinearGradientBrush(
+                new RectangleF(1f, 1f, 30f, 30f), topColor, bottomColor, LinearGradientMode.Vertical);
+            g.FillPath(bgBrush, tilePath);
 
-            using var ringPen = new Pen(ring, 2.5f);
-            g.DrawEllipse(ringPen, 3, 3, 26, 26);
+            using var rimPen = new Pen(Color.FromArgb(55, 255, 255, 255), 1.0f);
+            g.DrawPath(rimPen, tilePath);
 
-            using var dotBrush = new SolidBrush(accent);
-            if (filledCenter)
-                g.FillEllipse(dotBrush, 7, 7, 18, 18);
-            else
-                g.FillEllipse(dotBrush, 9, 9, 14, 14);
+            // Crisp pure-white rounded screen frame matching Option B silhouette
+            using var framePath = CreateRoundedRect(6.2f, 8.2f, 19.6f, 15.6f, 3.6f);
+            using var framePen = new Pen(Color.FromArgb(246, 248, 252), 2.5f)
+            {
+                LineJoin = LineJoin.Round
+            };
+            g.DrawPath(framePen, framePath);
+
+            using var glyphBrush = new SolidBrush(Color.FromArgb(250, 252, 255));
+            switch (glyph)
+            {
+                case TrayIconGlyph.RecordingStop:
+                    using (var stopPath = CreateRoundedRect(12.2f, 12.2f, 7.6f, 7.6f, 1.6f))
+                        g.FillPath(glyphBrush, stopPath);
+                    break;
+                case TrayIconGlyph.PausedBars:
+                    using (var leftBar = CreateRoundedRect(12.4f, 12.0f, 2.7f, 8.0f, 1.0f))
+                    using (var rightBar = CreateRoundedRect(16.9f, 12.0f, 2.7f, 8.0f, 1.0f))
+                    {
+                        g.FillPath(glyphBrush, leftBar);
+                        g.FillPath(glyphBrush, rightBar);
+                    }
+                    break;
+                default:
+                    g.FillEllipse(glyphBrush, 12.2f, 12.2f, 7.6f, 7.6f);
+                    break;
+            }
         }
 
         nint hIcon = bmp.GetHicon();
@@ -143,6 +196,18 @@ public sealed class TrayIconService : IDisposable
         {
             DestroyIcon(hIcon);
         }
+    }
+
+    private static GraphicsPath CreateRoundedRect(float x, float y, float w, float h, float r)
+    {
+        var path = new GraphicsPath();
+        float d = r * 2f;
+        path.AddArc(x, y, d, d, 180, 90);
+        path.AddArc(x + w - d, y, d, d, 270, 90);
+        path.AddArc(x + w - d, y + h - d, d, d, 0, 90);
+        path.AddArc(x, y + h - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]

@@ -10,12 +10,17 @@
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Resources\MiniCam.ico</ApplicationIcon>
     <AssemblyName>MiniCam</AssemblyName>
     <RootNamespace>MiniCam</RootNamespace>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <Product>MiniCam</Product>
     <Description>Ultra-minimal floating screen recorder powered by GPU capture &amp; NVENC</Description>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Resources\MiniCam.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="NAudio" Version="2.2.1" />
