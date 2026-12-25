@@ -61,8 +61,8 @@ public partial class RegionOverlayWindow : Window
 
     private void RefreshLanguage()
     {
-        ReselectBtnText.Text = Loc.T("重选", "Reselect");
-        ReselectBtn.ToolTip = Loc.T("两点自由框选新区域", "Freely pick a new region (two-click)");
+        ReselectBtnText.Text = Loc.T("框选", "Select");
+        ReselectBtn.ToolTip = Loc.T("两点自由框选区域", "Freely select a region (two-click)");
         HideFrameBtn.ToolTip = Loc.T("隐藏选区框", "Hide region frame");
     }
 

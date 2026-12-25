@@ -13,7 +13,7 @@
     <ApplicationIcon>Resources\MiniCam.ico</ApplicationIcon>
     <AssemblyName>MiniCam</AssemblyName>
     <RootNamespace>MiniCam</RootNamespace>
-    <Version>1.0.4</Version>
+    <Version>1.0.5</Version>
     <Product>MiniCam</Product>
     <Description>Ultra-minimal floating screen recorder powered by GPU capture &amp; NVENC</Description>
   </PropertyGroup>

@@ -364,16 +364,16 @@ public partial class RegionFreeSelectOverlay : Window
         double monR = (_cachedMonRect.Right - _virtLeft) * scaleX;
         double monB = (_cachedMonRect.Bottom - _virtTop) * scaleY;
 
-        // 1. Precision crosshair lines across current monitor
-        CrossH.X1 = monL;
-        CrossH.X2 = monR;
-        CrossH.Y1 = curDipY;
-        CrossH.Y2 = curDipY;
+        // 1. Precision crosshair lines across current monitor (backing halo + vibrant cyan foreground)
+        CrossHBack.X1 = CrossH.X1 = monL;
+        CrossHBack.X2 = CrossH.X2 = monR;
+        CrossHBack.Y1 = CrossH.Y1 = curDipY;
+        CrossHBack.Y2 = CrossH.Y2 = curDipY;
 
-        CrossV.X1 = curDipX;
-        CrossV.X2 = curDipX;
-        CrossV.Y1 = monT;
-        CrossV.Y2 = monB;
+        CrossVBack.X1 = CrossV.X1 = curDipX;
+        CrossVBack.X2 = CrossV.X2 = curDipX;
+        CrossVBack.Y1 = CrossV.Y1 = monT;
+        CrossVBack.Y2 = CrossV.Y2 = monB;
 
         // 2. Top instruction banner centered on active monitor
         Canvas.SetLeft(HintBanner, monL + ((monR - monL) - _cachedBannerW) * 0.5);

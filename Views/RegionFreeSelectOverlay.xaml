@@ -25,16 +25,28 @@
         <Rectangle x:Name="DimLeft" Fill="#5C000000" IsHitTestVisible="False" Visibility="Collapsed"/>
         <Rectangle x:Name="DimRight" Fill="#5C000000" IsHitTestVisible="False" Visibility="Collapsed"/>
 
-        <!-- Full-monitor precision crosshair alignment lines -->
+        <!-- High-contrast full-monitor precision crosshair alignment lines (exact 8px dash / 6px gap synced halo + cyan) -->
+        <Line x:Name="CrossHBack"
+              Stroke="#80000000"
+              StrokeThickness="4"
+              StrokeDashArray="2 1.5"
+              IsHitTestVisible="False"
+              SnapsToDevicePixels="True"/>
+        <Line x:Name="CrossVBack"
+              Stroke="#80000000"
+              StrokeThickness="4"
+              StrokeDashArray="2 1.5"
+              IsHitTestVisible="False"
+              SnapsToDevicePixels="True"/>
         <Line x:Name="CrossH"
-              Stroke="#8838BDF8"
-              StrokeThickness="1"
+              Stroke="#F238BDF8"
+              StrokeThickness="2"
               StrokeDashArray="4 3"
               IsHitTestVisible="False"
               SnapsToDevicePixels="True"/>
         <Line x:Name="CrossV"
-              Stroke="#8838BDF8"
-              StrokeThickness="1"
+              Stroke="#F238BDF8"
+              StrokeThickness="2"
               StrokeDashArray="4 3"
               IsHitTestVisible="False"
               SnapsToDevicePixels="True"/>

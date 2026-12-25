@@ -42,8 +42,11 @@ public partial class App : System.Windows.Application
         _settingsService = new SettingsService();
         Loc.Apply(_settingsService.Settings.Language);
         LogService.CleanupStaleTempFilesAsync();
-        if (StartupService.IsAutoStartEnabled())
-            StartupService.SetAutoStart(true); // Keep Run path synced if MiniCam.exe was moved
+        _ = Task.Run(() =>
+        {
+            if (StartupService.IsAutoStartEnabled())
+                StartupService.SetAutoStart(true); // Keep Task Scheduler / Run path synced if MiniCam.exe was moved
+        });
         _monitorService = new MonitorService();
         _windowService = new WindowEnumerationService();
         _audioService = new AudioCaptureService();
