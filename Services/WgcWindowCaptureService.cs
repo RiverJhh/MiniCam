@@ -2,9 +2,11 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using MiniCam.Native;
+using Vortice;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
+using Vortice.Mathematics;
 
 namespace MiniCam.Services;
 
@@ -54,12 +56,25 @@ public sealed unsafe class WgcWindowCaptureService : IDisposable
     private int _stagingWidth;
     private int _stagingHeight;
 
+    // Optional GPU BGRA -> NV12 hardware converter (cuts 4K pipe bandwidth by 2.67x & skips CPU swscale)
+    private bool _useNv12;
+    private ID3D11VideoDevice? _videoDevice;
+    private ID3D11VideoContext? _videoContext;
+    private ID3D11VideoProcessorEnumerator? _videoEnum;
+    private ID3D11VideoProcessor? _videoProcessor;
+    private ID3D11Texture2D? _rgbInputGpuTexture;
+    private ID3D11VideoProcessorInputView? _rgbInputView;
+    private ID3D11Texture2D? _nv12GpuTexture;
+    private ID3D11VideoProcessorOutputView? _nv12OutputView;
+    private ID3D11Texture2D? _nv12StagingTexture;
+
     private nint _winrtDevicePtr;
     private nint _captureItemPtr;
     private nint _framePoolPtr;
     private nint _sessionPtr;
 
-    private byte[]? _latestBgraFrame;
+    private byte[]? _latestFrame;
+    private bool _hasReceivedFirstFrame;
     private int _targetWidth;
     private int _targetHeight;
     private SizeInt32 _lastPoolSize;
@@ -69,6 +84,8 @@ public sealed unsafe class WgcWindowCaptureService : IDisposable
 
     public int CaptureWidth => _targetWidth;
     public int CaptureHeight => _targetHeight;
+    public bool IsNv12 => _useNv12;
+    public string PixelFormat => _useNv12 ? "nv12" : "bgra";
 
     public event Action? TargetWindowClosed;
 
@@ -84,11 +101,11 @@ public sealed unsafe class WgcWindowCaptureService : IDisposable
         if (initialSize.Width < 2 || initialSize.Height < 2)
             throw new InvalidOperationException("目标窗口尺寸无效（可能已最小化）。");
 
-        // Lock output canvas to even dimensions for H.264/HEVC yuv420p compatibility
+        // Lock output canvas to even dimensions for H.264/HEVC 4:2:0 compatibility
         _targetWidth = Math.Max(2, initialSize.Width & ~1);
         _targetHeight = Math.Max(2, initialSize.Height & ~1);
         _lastPoolSize = initialSize;
-        _latestBgraFrame = new byte[_targetWidth * _targetHeight * 4];
+        _hasReceivedFirstFrame = false;
 
         D3D11.D3D11CreateDevice(
             null,
@@ -97,6 +114,18 @@ public sealed unsafe class WgcWindowCaptureService : IDisposable
             [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0],
             out _d3dDevice,
             out _d3dContext).CheckError();
+
+        if (TryInitializeNv12Converter())
+        {
+            _useNv12 = true;
+            _latestFrame = new byte[_targetWidth * _targetHeight * 3 / 2];
+            FillNv12Black(_latestFrame, _targetWidth, _targetHeight);
+        }
+        else
+        {
+            _useNv12 = false;
+            _latestFrame = new byte[_targetWidth * _targetHeight * 4];
+        }
 
         using var dxgiDevice = _d3dDevice.QueryInterface<IDXGIDevice>();
         uint hr = Win32.CreateDirect3D11DeviceFromDXGIDevice(dxgiDevice.NativePointer, out _winrtDevicePtr);
@@ -133,6 +162,17 @@ public sealed unsafe class WgcWindowCaptureService : IDisposable
 
         try
         {
+            // Briefly wait for the very first real WGC frame so frame 0 isn't a blank frame
+            var firstWait = Stopwatch.StartNew();
+            while (!ct.IsCancellationRequested && !_hasReceivedFirstFrame && firstWait.ElapsedMilliseconds < 150)
+            {
+                PollLatestFrame();
+                if (!_hasReceivedFirstFrame)
+                    Thread.Sleep(2);
+            }
+
+            sw.Restart();
+
             while (!ct.IsCancellationRequested)
             {
                 if (!Win32.IsWindow(_targetHwnd))
@@ -158,14 +198,15 @@ public sealed unsafe class WgcWindowCaptureService : IDisposable
 
                 PollLatestFrame();
 
-                if (_latestBgraFrame != null)
+                if (_latestFrame != null)
                 {
-                    outputStream.Write(_latestBgraFrame, 0, _latestBgraFrame.Length);
+                    outputStream.Write(_latestFrame, 0, _latestFrame.Length);
                 }
 
                 frameIndex++;
 
-                if (sw.Elapsed.TotalMilliseconds - nextFrameMs > frameDurationMs * 4)
+                // Keep frames aligned to real wall clock (never burst stale catch-up frames into FFmpeg)
+                if (sw.Elapsed.TotalMilliseconds > frameIndex * frameDurationMs)
                 {
                     frameIndex = (long)(sw.Elapsed.TotalMilliseconds / frameDurationMs);
                 }
@@ -247,9 +288,15 @@ public sealed unsafe class WgcWindowCaptureService : IDisposable
 
     private void CopyTextureToBuffer(ID3D11Texture2D surfaceTexture, SizeInt32 contentSize)
     {
+        if (_useNv12)
+        {
+            CopyTextureToNv12Buffer(surfaceTexture, contentSize);
+            return;
+        }
+
         var desc = surfaceTexture.Description;
         EnsureStagingTexture((int)desc.Width, (int)desc.Height, desc.Format);
-        if (_stagingTexture == null || _d3dContext == null || _latestBgraFrame == null)
+        if (_stagingTexture == null || _d3dContext == null || _latestFrame == null)
             return;
 
         _d3dContext.CopyResource(_stagingTexture, surfaceTexture);
@@ -269,26 +316,264 @@ public sealed unsafe class WgcWindowCaptureService : IDisposable
 
             if (copyW < _targetWidth || copyH < _targetHeight)
             {
-                Array.Clear(_latestBgraFrame);
+                Array.Clear(_latestFrame);
             }
 
-            fixed (byte* dstBase = _latestBgraFrame)
+            fixed (byte* dstBase = _latestFrame)
             {
                 byte* srcBase = (byte*)mapped.DataPointer;
-                for (int y = 0; y < copyH; y++)
+                if (copyW == _targetWidth && copyH == _targetHeight && mapped.RowPitch == dstStride)
                 {
-                    Buffer.MemoryCopy(
-                        srcBase + (long)y * mapped.RowPitch,
-                        dstBase + (long)y * dstStride,
-                        rowBytes,
-                        rowBytes);
+                    long totalBytes = (long)dstStride * copyH;
+                    Buffer.MemoryCopy(srcBase, dstBase, totalBytes, totalBytes);
+                }
+                else
+                {
+                    for (int y = 0; y < copyH; y++)
+                    {
+                        Buffer.MemoryCopy(
+                            srcBase + (long)y * mapped.RowPitch,
+                            dstBase + (long)y * dstStride,
+                            rowBytes,
+                            rowBytes);
+                    }
                 }
             }
+            _hasReceivedFirstFrame = true;
         }
         finally
         {
             _d3dContext.Unmap(_stagingTexture, 0);
         }
+    }
+
+    private bool TryInitializeNv12Converter()
+    {
+        if (_d3dDevice == null || _d3dContext == null)
+            return false;
+
+        try
+        {
+            _videoDevice = _d3dDevice.QueryInterfaceOrNull<ID3D11VideoDevice>();
+            _videoContext = _d3dContext.QueryInterfaceOrNull<ID3D11VideoContext>();
+            if (_videoDevice == null || _videoContext == null)
+            {
+                ReleaseNv12Converter();
+                return false;
+            }
+
+            var contentDesc = new VideoProcessorContentDescription
+            {
+                InputFrameFormat = VideoFrameFormat.Progressive,
+                InputFrameRate = new Rational(60, 1),
+                InputWidth = (uint)_targetWidth,
+                InputHeight = (uint)_targetHeight,
+                OutputFrameRate = new Rational(60, 1),
+                OutputWidth = (uint)_targetWidth,
+                OutputHeight = (uint)_targetHeight,
+                Usage = VideoUsage.OptimalSpeed
+            };
+
+            _videoDevice.CreateVideoProcessorEnumerator(ref contentDesc, out _videoEnum).CheckError();
+            _videoDevice.CreateVideoProcessor(_videoEnum, 0, out _videoProcessor).CheckError();
+
+            // Internal VRAM BGRA input texture so CopySubresourceRegion works on any WGC texture/size
+            // without per-frame COM input view allocations.
+            _rgbInputGpuTexture = _d3dDevice.CreateTexture2D(new Texture2DDescription
+            {
+                Width = (uint)_targetWidth,
+                Height = (uint)_targetHeight,
+                MipLevels = 1,
+                ArraySize = 1,
+                Format = Format.B8G8R8A8_UNorm,
+                SampleDescription = new SampleDescription(1, 0),
+                Usage = ResourceUsage.Default,
+                BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
+                CPUAccessFlags = CpuAccessFlags.None,
+                MiscFlags = ResourceOptionFlags.None
+            });
+
+            var inputViewDesc = new VideoProcessorInputViewDescription
+            {
+                FourCC = 0,
+                ViewDimension = VideoProcessorInputViewDimension.Texture2D,
+                Texture2D = new Texture2DVideoProcessorInputView { MipSlice = 0, ArraySlice = 0 }
+            };
+            _videoDevice.CreateVideoProcessorInputView(_rgbInputGpuTexture, _videoEnum, inputViewDesc, out _rgbInputView).CheckError();
+
+            _nv12GpuTexture = _d3dDevice.CreateTexture2D(new Texture2DDescription
+            {
+                Width = (uint)_targetWidth,
+                Height = (uint)_targetHeight,
+                MipLevels = 1,
+                ArraySize = 1,
+                Format = Format.NV12,
+                SampleDescription = new SampleDescription(1, 0),
+                Usage = ResourceUsage.Default,
+                BindFlags = BindFlags.RenderTarget,
+                CPUAccessFlags = CpuAccessFlags.None,
+                MiscFlags = ResourceOptionFlags.None
+            });
+
+            var outputViewDesc = new VideoProcessorOutputViewDescription
+            {
+                ViewDimension = VideoProcessorOutputViewDimension.Texture2D,
+                Texture2D = new Texture2DVideoProcessorOutputView { MipSlice = 0 }
+            };
+            _videoDevice.CreateVideoProcessorOutputView(_nv12GpuTexture, _videoEnum, outputViewDesc, out _nv12OutputView).CheckError();
+
+            _nv12StagingTexture = _d3dDevice.CreateTexture2D(new Texture2DDescription
+            {
+                Width = (uint)_targetWidth,
+                Height = (uint)_targetHeight,
+                MipLevels = 1,
+                ArraySize = 1,
+                Format = Format.NV12,
+                SampleDescription = new SampleDescription(1, 0),
+                Usage = ResourceUsage.Staging,
+                BindFlags = BindFlags.None,
+                CPUAccessFlags = CpuAccessFlags.Read,
+                MiscFlags = ResourceOptionFlags.None
+            });
+
+            // Accurate sRGB full-range -> BT.709 TV-range conversion with driver auto-filters disabled
+            using var videoContext1 = _d3dContext.QueryInterfaceOrNull<ID3D11VideoContext1>();
+            if (videoContext1 != null)
+            {
+                videoContext1.VideoProcessorSetStreamColorSpace1(_videoProcessor, 0, ColorSpaceType.RgbFullG22NoneP709);
+                videoContext1.VideoProcessorSetOutputColorSpace1(_videoProcessor, ColorSpaceType.YcbcrStudioG22LeftP709);
+            }
+            _videoContext.VideoProcessorSetStreamAutoProcessingMode(_videoProcessor, 0, false);
+
+            var blackBg = new VideoColor
+            {
+                YCbCr = new VideoColorYCbCrA
+                {
+                    Y = 16f / 255f,
+                    Cb = 128f / 255f,
+                    Cr = 128f / 255f,
+                    A = 1f
+                }
+            };
+            _videoContext.VideoProcessorSetOutputBackgroundColor(_videoProcessor, true, blackBg);
+            _videoContext.VideoProcessorSetOutputTargetRect(_videoProcessor, true, new RawRect(0, 0, _targetWidth, _targetHeight));
+            return true;
+        }
+        catch
+        {
+            ReleaseNv12Converter();
+            return false;
+        }
+    }
+
+    private void CopyTextureToNv12Buffer(ID3D11Texture2D surfaceTexture, SizeInt32 contentSize)
+    {
+        if (_d3dContext == null || _videoContext == null || _videoProcessor == null ||
+            _rgbInputGpuTexture == null || _rgbInputView == null ||
+            _nv12GpuTexture == null || _nv12OutputView == null ||
+            _nv12StagingTexture == null || _latestFrame == null)
+            return;
+
+        var desc = surfaceTexture.Description;
+        int srcW = Math.Min((int)desc.Width, Math.Max(2, contentSize.Width));
+        int srcH = Math.Min((int)desc.Height, Math.Max(2, contentSize.Height));
+        int copyW = Math.Max(2, Math.Min(srcW, _targetWidth) & ~1);
+        int copyH = Math.Max(2, Math.Min(srcH, _targetHeight) & ~1);
+
+        // Fast VRAM-to-VRAM copy of active window region into fixed input texture
+        _d3dContext.CopySubresourceRegion(
+            _rgbInputGpuTexture, 0, 0, 0, 0,
+            surfaceTexture, 0,
+            new Box { Left = 0, Top = 0, Front = 0, Right = copyW, Bottom = copyH, Back = 1 });
+
+        var rect = new RawRect(0, 0, copyW, copyH);
+        _videoContext.VideoProcessorSetStreamSourceRect(_videoProcessor, 0, true, rect);
+        _videoContext.VideoProcessorSetStreamDestRect(_videoProcessor, 0, true, rect);
+
+        var stream = new VideoProcessorStream
+        {
+            Enable = true,
+            InputSurface = _rgbInputView
+        };
+        _videoContext.VideoProcessorBlt(_videoProcessor, _nv12OutputView, 0, 1, [stream]);
+
+        _d3dContext.CopyResource(_nv12StagingTexture, _nv12GpuTexture);
+        var mapped = _d3dContext.Map(_nv12StagingTexture, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+        try
+        {
+            if (mapped.DataPointer == nint.Zero) return;
+
+            int yPlaneBytes = _targetWidth * _targetHeight;
+            int uvHeight = _targetHeight / 2;
+
+            fixed (byte* dstBase = _latestFrame)
+            {
+                byte* srcYBase = (byte*)mapped.DataPointer;
+                byte* srcUvBase = srcYBase + (long)_targetHeight * mapped.RowPitch;
+                byte* dstUvBase = dstBase + yPlaneBytes;
+
+                if (mapped.RowPitch == _targetWidth)
+                {
+                    Buffer.MemoryCopy(srcYBase, dstBase, yPlaneBytes, yPlaneBytes);
+                    int uvPlaneBytes = _targetWidth * uvHeight;
+                    Buffer.MemoryCopy(srcUvBase, dstUvBase, uvPlaneBytes, uvPlaneBytes);
+                }
+                else
+                {
+                    for (int y = 0; y < _targetHeight; y++)
+                    {
+                        Buffer.MemoryCopy(
+                            srcYBase + (long)y * mapped.RowPitch,
+                            dstBase + (long)y * _targetWidth,
+                            _targetWidth,
+                            _targetWidth);
+                    }
+
+                    for (int y = 0; y < uvHeight; y++)
+                    {
+                        Buffer.MemoryCopy(
+                            srcUvBase + (long)y * mapped.RowPitch,
+                            dstUvBase + (long)y * _targetWidth,
+                            _targetWidth,
+                            _targetWidth);
+                    }
+                }
+            }
+            _hasReceivedFirstFrame = true;
+        }
+        finally
+        {
+            _d3dContext.Unmap(_nv12StagingTexture, 0);
+        }
+    }
+
+    private static void FillNv12Black(byte[] buffer, int width, int height)
+    {
+        int yBytes = width * height;
+        Array.Fill(buffer, (byte)16, 0, yBytes);
+        Array.Fill(buffer, (byte)128, yBytes, buffer.Length - yBytes);
+    }
+
+    private void ReleaseNv12Converter()
+    {
+        try { _nv12StagingTexture?.Dispose(); } catch { }
+        try { _nv12OutputView?.Dispose(); } catch { }
+        try { _nv12GpuTexture?.Dispose(); } catch { }
+        try { _rgbInputView?.Dispose(); } catch { }
+        try { _rgbInputGpuTexture?.Dispose(); } catch { }
+        try { _videoProcessor?.Dispose(); } catch { }
+        try { _videoEnum?.Dispose(); } catch { }
+        try { _videoContext?.Dispose(); } catch { }
+        try { _videoDevice?.Dispose(); } catch { }
+        _nv12StagingTexture = null;
+        _nv12OutputView = null;
+        _nv12GpuTexture = null;
+        _rgbInputView = null;
+        _rgbInputGpuTexture = null;
+        _videoProcessor = null;
+        _videoEnum = null;
+        _videoContext = null;
+        _videoDevice = null;
     }
 
     private void EnsureStagingTexture(int width, int height, Format format)
@@ -552,6 +837,7 @@ public sealed unsafe class WgcWindowCaptureService : IDisposable
         CloseAndRelease(_winrtDevicePtr);
         _winrtDevicePtr = nint.Zero;
 
+        ReleaseNv12Converter();
         try { _stagingTexture?.Dispose(); } catch { }
         try { _d3dContext?.Dispose(); } catch { }
         try { _d3dDevice?.Dispose(); } catch { }

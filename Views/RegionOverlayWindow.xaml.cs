@@ -18,9 +18,13 @@ public partial class RegionOverlayWindow : Window
     private Win32.POINT _dragStartCursor;
     private Win32.RECT _dragStartRect;
     private bool _excludeFromCapture;
+    private bool _isRecording;
+    private bool _isPaused;
     private bool _isRecordingLocked;
+    private bool _isUserLocked;
     private HwndSource? _hwndSource;
     private PixelMagnifierWindow? _magnifier;
+    private RegionLockedHeaderWindow? _lockedHeaderWindow;
     private UIElement? _dragCaptureTarget;
     private bool _dragDirty;
     private bool _dragRenderingHooked;
@@ -32,9 +36,34 @@ public partial class RegionOverlayWindow : Window
     private int _lastDragCurX = int.MinValue;
     private int _lastDragCurY = int.MinValue;
 
+    private static readonly Geometry UnlockedPadlockGeometry = CreateFrozenGeometry(
+        "M3.5,5.5 L3.5,3.5 A2.5,2.5 0 0 1 8.5,3.5 M2.5,5.5 L9.5,5.5 A1,1 0 0 1 10.5,6.5 L10.5,10.5 A1,1 0 0 1 9.5,11.5 L2.5,11.5 A1,1 0 0 1 1.5,10.5 L1.5,6.5 A1,1 0 0 1 2.5,5.5 Z");
+
+    private static readonly Geometry LockedPadlockGeometry = CreateFrozenGeometry(
+        "M3.5,5.5 L3.5,3.5 A2.5,2.5 0 0 1 8.5,3.5 L8.5,5.5 M2.5,5.5 L9.5,5.5 A1,1 0 0 1 10.5,6.5 L10.5,10.5 A1,1 0 0 1 9.5,11.5 L2.5,11.5 A1,1 0 0 1 1.5,10.5 L1.5,6.5 A1,1 0 0 1 2.5,5.5 Z");
+
+    private static readonly DoubleCollection LockedDashArray = CreateFrozenDashArray(5.0, 3.5);
+
+    private static Geometry CreateFrozenGeometry(string data)
+    {
+        var g = Geometry.Parse(data);
+        g.Freeze();
+        return g;
+    }
+
+    private static DoubleCollection CreateFrozenDashArray(params double[] values)
+    {
+        var dc = new DoubleCollection(values);
+        dc.Freeze();
+        return dc;
+    }
+
+    public bool IsUserLocked => _isUserLocked;
+
     public event Action? FrameClosedByUser;
     public event Action? ReselectRequested;
     public event Action<RegionCaptureRect>? RegionChanged;
+    public event Action<bool>? LockStateChanged;
 
     public RegionOverlayWindow()
     {
@@ -49,7 +78,10 @@ public partial class RegionOverlayWindow : Window
             _hwndSource?.RemoveHook(WndProc);
             try { _magnifier?.Close(); } catch { }
             _magnifier = null;
+            try { _lockedHeaderWindow?.Close(); } catch { }
+            _lockedHeaderWindow = null;
         };
+        IsVisibleChanged += (_, _) => SyncLockedHeaderWindow();
         SizeChanged += (_, _) => UpdateReadout();
         LocationChanged += (_, _) => UpdateReadout();
     }
@@ -62,8 +94,35 @@ public partial class RegionOverlayWindow : Window
     private void RefreshLanguage()
     {
         ReselectBtnText.Text = Loc.T("框选", "Select");
-        ReselectBtn.ToolTip = Loc.T("两点自由框选区域", "Freely select a region (two-click)");
+        ReselectBtn.ToolTip = _isUserLocked
+            ? Loc.T("已锁定，请先解锁再重新框选", "Locked — unlock first to reselect")
+            : Loc.T("两点自由框选区域", "Freely select a region (two-click)");
         HideFrameBtn.ToolTip = Loc.T("隐藏选区框", "Hide region frame");
+        RefreshLockButtonVisual();
+    }
+
+    private void RefreshLockButtonVisual()
+    {
+        if (_isUserLocked)
+        {
+            LockIconPath.Data = LockedPadlockGeometry;
+            LockIconPath.Stroke = new SolidColorBrush(System.Windows.Media.Color.FromRgb(251, 191, 36));
+            LockBtnText.Text = Loc.T("已锁定", "Locked");
+            LockBtnText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(254, 243, 199));
+            LockBtn.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(46, 245, 158, 11));
+            LockBtn.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(130, 245, 158, 11));
+            LockBtn.ToolTip = Loc.T("点击解锁选区边框以调整位置和大小", "Click to unlock frame for moving/resizing");
+        }
+        else
+        {
+            LockIconPath.Data = UnlockedPadlockGeometry;
+            LockIconPath.Stroke = new SolidColorBrush(System.Windows.Media.Color.FromRgb(161, 161, 170));
+            LockBtnText.Text = Loc.T("锁定", "Lock");
+            LockBtnText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(228, 228, 231));
+            LockBtn.ClearValue(BackgroundProperty);
+            LockBtn.ClearValue(BorderBrushProperty);
+            LockBtn.ToolTip = Loc.T("锁定选区边框（点击穿透，仅保留左上角按钮）", "Lock frame border (click-through, top-left buttons only)");
+        }
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -73,16 +132,17 @@ public partial class RegionOverlayWindow : Window
         Win32.SetExcludeFromCapture(hwnd, _excludeFromCapture);
         _hwndSource = HwndSource.FromHwnd(hwnd);
         _hwndSource?.AddHook(WndProc);
-        if (_isRecordingLocked)
+        if (_isRecordingLocked || _isUserLocked)
         {
             Win32.SetClickThrough(hwnd, true);
         }
         UpdateReadout();
+        SyncLockedHeaderWindow();
     }
 
     private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
-        if (msg == Win32.WM_NCHITTEST && _isRecordingLocked)
+        if (msg == Win32.WM_NCHITTEST && (_isRecordingLocked || _isUserLocked))
         {
             handled = true;
             return new nint(Win32.HTTRANSPARENT);
@@ -98,6 +158,7 @@ public partial class RegionOverlayWindow : Window
         {
             Win32.SetExcludeFromCapture(hwnd, exclude);
         }
+        _lockedHeaderWindow?.SetExcludeFromCapture(exclude);
     }
 
     public void SetPhysicalCaptureRect(int physX, int physY, int physW, int physH)
@@ -166,27 +227,61 @@ public partial class RegionOverlayWindow : Window
         return new RegionCaptureRect(200, 150, 1920, 1080);
     }
 
+    public void SetUserLocked(bool locked, bool notify = false)
+    {
+        if (_isUserLocked == locked) return;
+        _isUserLocked = locked;
+        if (_isUserLocked)
+        {
+            FinishPhysicalDrag(notifyChanged: false);
+        }
+        ApplyVisualState();
+        if (notify)
+        {
+            LockStateChanged?.Invoke(_isUserLocked);
+        }
+    }
+
     public void SetRecordingVisualState(bool isRecording, bool isPaused = false)
     {
+        _isRecording = isRecording;
+        _isPaused = isPaused;
         _isRecordingLocked = isRecording || isPaused;
         if (_isRecordingLocked)
         {
             FinishPhysicalDrag(notifyChanged: false);
         }
+        ApplyVisualState();
+    }
 
-        // Completely disable hit-testing across the entire overlay & collapse all resize/drag handles
-        RootGrid.IsHitTestVisible = !_isRecordingLocked;
-        HeaderBorder.Cursor = _isRecordingLocked ? System.Windows.Input.Cursors.Arrow : System.Windows.Input.Cursors.SizeAll;
+    private void ApplyVisualState()
+    {
+        // Kernel-level cross-process click-through (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE) when either
+        // recording/paused OR user-locked, so UE/games/browsers never hit the frame border or lose focus.
+        bool frameClickThrough = _isRecordingLocked || _isUserLocked;
+        bool canMoveOrResize = !frameClickThrough;
+
+        RootGrid.IsHitTestVisible = canMoveOrResize;
+        HeaderBorder.Cursor = canMoveOrResize ? System.Windows.Input.Cursors.SizeAll : System.Windows.Input.Cursors.Arrow;
 
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd != nint.Zero)
         {
-            // OS-level WS_EX_TRANSPARENT | WS_EX_NOACTIVATE + SWP_FRAMECHANGED (+ WM_NCHITTEST HTTRANSPARENT)
-            Win32.SetClickThrough(hwnd, _isRecordingLocked);
+            Win32.SetClickThrough(hwnd, frameClickThrough);
         }
 
+        // While user-locked in Idle, hide this window's own HeaderBar (keeping its 28 DIP row height!)
+        // and show the tiny independent RegionLockedHeaderWindow solely for Unlock / Close clicks.
+        bool useFloatingLockPill = _isUserLocked && !_isRecordingLocked;
+        HeaderBar.Visibility = useFloatingLockPill ? Visibility.Hidden : Visibility.Visible;
+
         PresetPanel.Visibility = _isRecordingLocked ? Visibility.Collapsed : Visibility.Visible;
-        var handleVis = _isRecordingLocked ? Visibility.Collapsed : Visibility.Visible;
+        Preset720Btn.IsEnabled = canMoveOrResize;
+        Preset1080Btn.IsEnabled = canMoveOrResize;
+        Preset1440Btn.IsEnabled = canMoveOrResize;
+        ReselectBtn.IsEnabled = canMoveOrResize;
+
+        var handleVis = canMoveOrResize ? Visibility.Visible : Visibility.Collapsed;
         EdgeTop.Visibility = handleVis;
         EdgeBottom.Visibility = handleVis;
         EdgeLeft.Visibility = handleVis;
@@ -196,27 +291,94 @@ public partial class RegionOverlayWindow : Window
         CornerBL.Visibility = handleVis;
         CornerBR.Visibility = handleVis;
 
-        if (isPaused)
+        if (_isPaused)
         {
             var amber = new SolidColorBrush(System.Windows.Media.Color.FromRgb(245, 158, 11));
-            OuterFrameBorder.BorderBrush = amber;
+            OuterFrameRect.Stroke = amber;
+            OuterFrameRect.StrokeDashArray = null;
+            OuterFrameRect.Opacity = 1.0;
+            HeaderBorder.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xF0, 0x16, 0x17, 0x1C));
             HeaderBorder.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(140, 245, 158, 11));
             StatusDot.Fill = amber;
         }
-        else if (isRecording)
+        else if (_isRecording)
         {
             var red = new SolidColorBrush(System.Windows.Media.Color.FromRgb(239, 68, 68));
-            OuterFrameBorder.BorderBrush = red;
+            OuterFrameRect.Stroke = red;
+            OuterFrameRect.StrokeDashArray = null;
+            OuterFrameRect.Opacity = 1.0;
+            HeaderBorder.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xF0, 0x16, 0x17, 0x1C));
             HeaderBorder.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(150, 239, 68, 68));
             StatusDot.Fill = red;
+        }
+        else if (_isUserLocked)
+        {
+            // Locked idle visual: faded dashed sky-blue border with hidden handles & full OS click-through
+            var blue = new SolidColorBrush(System.Windows.Media.Color.FromRgb(56, 189, 248));
+            OuterFrameRect.Stroke = blue;
+            OuterFrameRect.StrokeDashArray = LockedDashArray;
+            OuterFrameRect.Opacity = 0.42;
+            HeaderBorder.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xD8, 0x16, 0x17, 0x1C));
+            HeaderBorder.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(72, 56, 189, 248));
+            StatusDot.Fill = new SolidColorBrush(System.Windows.Media.Color.FromArgb(150, 56, 189, 248));
         }
         else
         {
             var blue = new SolidColorBrush(System.Windows.Media.Color.FromRgb(56, 189, 248));
-            OuterFrameBorder.BorderBrush = blue;
+            OuterFrameRect.Stroke = blue;
+            OuterFrameRect.StrokeDashArray = null;
+            OuterFrameRect.Opacity = 1.0;
+            HeaderBorder.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xF0, 0x16, 0x17, 0x1C));
             HeaderBorder.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(120, 56, 189, 248));
             StatusDot.Fill = blue;
         }
+
+        RefreshLanguage();
+        SyncLockedHeaderWindow();
+    }
+
+    private void SyncLockedHeaderWindow()
+    {
+        bool shouldShow = IsVisible && _isUserLocked && !_isRecordingLocked;
+        if (!shouldShow)
+        {
+            if (_lockedHeaderWindow != null && _lockedHeaderWindow.IsVisible)
+            {
+                _lockedHeaderWindow.Hide();
+            }
+            return;
+        }
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == nint.Zero || !Win32.GetWindowRect(hwnd, out var r))
+            return;
+
+        if (_lockedHeaderWindow == null)
+        {
+            _lockedHeaderWindow = new RegionLockedHeaderWindow
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -32000,
+                Top = -32000
+            };
+            _lockedHeaderWindow.SetExcludeFromCapture(_excludeFromCapture);
+            _lockedHeaderWindow.UnlockRequested += () => SetUserLocked(false, notify: true);
+            _lockedHeaderWindow.HideFrameRequested += () =>
+            {
+                Hide();
+                FrameClosedByUser?.Invoke();
+            };
+        }
+
+        _lockedHeaderWindow.UpdateReadout(SizeReadout.Text);
+        if (!_lockedHeaderWindow.IsVisible)
+        {
+            _lockedHeaderWindow.Show();
+        }
+
+        var dpi = VisualTreeHelper.GetDpi(this);
+        int marginLeftPx = (int)Math.Round(2.0 * (dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0));
+        _lockedHeaderWindow.PositionAtPhysical(r.Left + marginLeftPx, r.Top);
     }
 
     private void UpdateReadout()
@@ -224,11 +386,12 @@ public partial class RegionOverlayWindow : Window
         if (!IsLoaded || _dragMode != null) return;
         var rect = GetPhysicalCaptureRect();
         SizeReadout.Text = $"{rect.PhysicalWidth} × {rect.PhysicalHeight}";
+        SyncLockedHeaderWindow();
     }
 
     private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_isRecordingLocked) return;
+        if (_isRecordingLocked || _isUserLocked) return;
         if (IsInsideButton(e.OriginalSource as DependencyObject)) return;
         BeginPhysicalDrag("MOVE", (UIElement)sender);
         e.Handled = true;
@@ -246,7 +409,7 @@ public partial class RegionOverlayWindow : Window
 
     private void Resize_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_isRecordingLocked) return;
+        if (_isRecordingLocked || _isUserLocked) return;
         if (sender is FrameworkElement fe && fe.Tag is string mode)
         {
             BeginPhysicalDrag(mode, fe);
@@ -436,15 +599,35 @@ public partial class RegionOverlayWindow : Window
         }
     }
 
-    private void Reselect_Click(object sender, RoutedEventArgs e)
+    private void LockBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_isRecordingLocked) return;
+        SetUserLocked(!_isUserLocked, notify: true);
+    }
+
+    private void Reselect_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isRecordingLocked || _isUserLocked) return;
         ReselectRequested?.Invoke();
     }
 
-    private void Preset720_Click(object sender, RoutedEventArgs e) => ApplyCenteredPreset(1280, 720);
-    private void Preset1080_Click(object sender, RoutedEventArgs e) => ApplyCenteredPreset(1920, 1080);
-    private void Preset1440_Click(object sender, RoutedEventArgs e) => ApplyCenteredPreset(2560, 1440);
+    private void Preset720_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isRecordingLocked || _isUserLocked) return;
+        ApplyCenteredPreset(1280, 720);
+    }
+
+    private void Preset1080_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isRecordingLocked || _isUserLocked) return;
+        ApplyCenteredPreset(1920, 1080);
+    }
+
+    private void Preset1440_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isRecordingLocked || _isUserLocked) return;
+        ApplyCenteredPreset(2560, 1440);
+    }
 
     private void ApplyCenteredPreset(int targetW, int targetH)
     {

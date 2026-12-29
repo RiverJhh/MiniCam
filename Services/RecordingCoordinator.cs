@@ -29,6 +29,10 @@ public sealed class RecordingCoordinator : IDisposable
     private MonitorInfo? _activeMonitor;
     private RecordingMode _activeMode;
     private bool _activeSegmentUsesWgc;
+    private bool _activeSegmentUsedDda;
+    private volatile bool _activeSegmentGotFirstFrame;
+    private bool _ddaStalledInSession;
+    private string _lastFfmpegArgs = string.Empty;
 
     private readonly Stopwatch _segmentStopwatch = new();
     private TimeSpan _accumulatedDuration = TimeSpan.Zero;
@@ -176,7 +180,15 @@ public sealed class RecordingCoordinator : IDisposable
             var validSegments = _segments.Where(p => File.Exists(p) && new FileInfo(p).Length > 1024).ToList();
             if (validSegments.Count == 0 || string.IsNullOrEmpty(_finalOutputPath))
             {
-                var errTail = ExtractLastErrorLine(_ffmpegStderr.ToString());
+                if (_activeSegmentUsedDda && !_activeSegmentGotFirstFrame)
+                {
+                    _ddaStalledInSession = true;
+                }
+                string fullErr;
+                lock (_ffmpegStderr) { fullErr = _ffmpegStderr.ToString(); }
+                LogFfmpegFailure(_ffmpegCaps.ExecutablePath, _lastFfmpegArgs,
+                    string.IsNullOrWhiteSpace(fullErr) ? "(no stderr; 0-byte or missing segment)" : fullErr);
+                var errTail = ExtractLastErrorLine(fullErr);
                 CleanupTempDir();
                 SetState(RecordingState.Idle);
                 RaiseError(string.IsNullOrEmpty(errTail)
@@ -214,16 +226,31 @@ public sealed class RecordingCoordinator : IDisposable
 
     private async Task StartNewSegmentInternalAsync()
     {
-        bool canTryDda = _activeMode != RecordingMode.Window && _ffmpegCaps.HasDdaGrab;
+        // Under RDP (Microsoft Remote Display Adapter), ddagrab opens without error yet emits 0 frames forever.
+        // Skip ddagrab proactively in remote sessions (or after a confirmed 0-frame stall) and go straight to gdigrab.
+        bool isRemoteSession = Win32.GetSystemMetrics(Win32.SM_REMOTESESSION) != 0;
+        bool canTryDda = _activeMode != RecordingMode.Window &&
+                         _ffmpegCaps.HasDdaGrab &&
+                         !isRemoteSession &&
+                         !_ddaStalledInSession;
+
+        if (!canTryDda)
+        {
+            await StartSegmentCoreAsync(forceGdiFallback: true);
+            return;
+        }
+
         try
         {
             await StartSegmentCoreAsync(forceGdiFallback: false);
         }
-        catch (Exception ddaEx) when (canTryDda && _ffmpegCaps.HasGdiGrab)
+        catch (Exception ddaEx) when (_ffmpegCaps.HasGdiGrab)
         {
-            // Automatic fallback from ddagrab to gdigrab (e.g. RDP, hybrid GPU mismatch, virtual display)
-            LogFfmpegFailure("ddagrab failed, retrying with gdigrab", string.Empty, ddaEx.Message + "\n" + _ffmpegStderr);
+            // Automatic fallback from ddagrab to gdigrab (e.g. hybrid GPU mismatch or unsupported output)
             CleanupSegmentResources();
+            string ddaStderr;
+            lock (_ffmpegStderr) { ddaStderr = _ffmpegStderr.ToString(); }
+            LogFfmpegFailure("ddagrab failed, retrying with gdigrab", _lastFfmpegArgs, ddaEx.Message + "\n" + ddaStderr);
             if (_segments.Count > 0)
             {
                 try { if (File.Exists(_segments[^1])) File.Delete(_segments[^1]); } catch { }
@@ -238,7 +265,7 @@ public sealed class RecordingCoordinator : IDisposable
         var s = _settingsService.Settings;
         var segPath = Path.Combine(_sessionTempDir!, $"part_{_segments.Count + 1:D3}.{_activeExtension}");
         _segments.Add(segPath);
-        _ffmpegStderr.Clear();
+        lock (_ffmpegStderr) { _ffmpegStderr.Clear(); }
         _segmentCts = new CancellationTokenSource();
 
         // Prepare audio named pipes BEFORE spawning FFmpeg
@@ -272,7 +299,10 @@ public sealed class RecordingCoordinator : IDisposable
             };
         }
 
-        string ffmpegArgs = BuildFfmpegArguments(segPath, sysPipe, micPipe, forceGdiFallback);
+        string ffmpegArgs = BuildFfmpegArguments(segPath, sysPipe, micPipe, forceGdiFallback, out bool usedDda);
+        _lastFfmpegArgs = ffmpegArgs;
+        _activeSegmentUsedDda = usedDda;
+        _activeSegmentGotFirstFrame = false;
 
         var psi = new ProcessStartInfo
         {
@@ -280,13 +310,18 @@ public sealed class RecordingCoordinator : IDisposable
             Arguments = ffmpegArgs,
             RedirectStandardInput = true,
             RedirectStandardError = true,
-            RedirectStandardOutput = false,
+            RedirectStandardOutput = usedDda,
             UseShellExecute = false,
             CreateNoWindow = true
         };
 
-        _ffmpegProcess = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        _ffmpegProcess.ErrorDataReceived += (_, e) =>
+        var firstFrameTcs = usedDda
+            ? new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+            : null;
+
+        var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+        _ffmpegProcess = proc;
+        proc.ErrorDataReceived += (_, e) =>
         {
             if (!string.IsNullOrEmpty(e.Data))
             {
@@ -298,33 +333,119 @@ public sealed class RecordingCoordinator : IDisposable
             }
         };
 
+        if (usedDda && firstFrameTcs != null)
+        {
+            proc.OutputDataReceived += (_, e) =>
+            {
+                if (e.Data != null &&
+                    e.Data.StartsWith("frame=", StringComparison.Ordinal) &&
+                    int.TryParse(e.Data.AsSpan(6).Trim(), out int frameNum) &&
+                    frameNum > 0)
+                {
+                    _activeSegmentGotFirstFrame = true;
+                    firstFrameTcs.TrySetResult(true);
+                }
+            };
+        }
+
         // Start waiting for FFmpeg to connect to audio pipes
         _audioService.StartStreamingPipes(_segmentCts.Token);
 
-        if (!_ffmpegProcess.Start())
+        if (!proc.Start())
             throw new InvalidOperationException("无法启动 ffmpeg 进程。");
 
-        _ffmpegProcess.BeginErrorReadLine();
+        proc.BeginErrorReadLine();
+        if (usedDda)
+        {
+            proc.BeginOutputReadLine();
+        }
 
         if (_activeSegmentUsesWgc && _wgcCapture != null)
         {
-            _wgcCapture.StartStreaming(_ffmpegProcess.StandardInput.BaseStream, s.FrameRate, _segmentCts.Token);
+            _wgcCapture.StartStreaming(proc.StandardInput.BaseStream, s.FrameRate, _segmentCts.Token);
         }
 
-        // Quick sanity wait to detect immediate startup syntax/hardware failures
+        // Quick sanity wait to detect immediate startup syntax/hardware failures without adding start lag
         await Task.Delay(350);
-        if (_ffmpegProcess.HasExited)
+        if (proc.HasExited)
         {
             string fullErr;
             lock (_ffmpegStderr) { fullErr = _ffmpegStderr.ToString(); }
             LogFfmpegFailure(_ffmpegCaps.ExecutablePath, ffmpegArgs, fullErr);
             var err = ExtractBestErrorLine(fullErr);
             throw new InvalidOperationException(string.IsNullOrWhiteSpace(err)
-                ? $"FFmpeg 立即退出（代码 {_ffmpegProcess.ExitCode}）。"
+                ? $"FFmpeg 立即退出（代码 {proc.ExitCode}）。"
                 : err);
         }
 
         _segmentStopwatch.Restart();
+
+        // Background non-blocking 0-frame watchdog for non-RDP virtual/remote displays that accept
+        // ddagrab without error yet silently emit 0 frames forever.
+        if (usedDda && firstFrameTcs != null && _ffmpegCaps.HasGdiGrab)
+        {
+            _ = WatchDdaFirstFrameAsync(proc, firstFrameTcs, _segmentCts.Token);
+        }
+    }
+
+    private async Task WatchDdaFirstFrameAsync(
+        Process ddaProc,
+        TaskCompletionSource<bool> firstFrameTcs,
+        CancellationToken segToken)
+    {
+        try
+        {
+            // 3500ms gives >2x headroom for slow encoder lookahead (e.g. x264 -preset fast @ 30fps ~1.7s)
+            // while still auto-recovering broken virtual/remote displays silently stalling at 0 frames.
+            var delayTask = Task.Delay(3500, segToken);
+            var completed = await Task.WhenAny(firstFrameTcs.Task, delayTask).ConfigureAwait(false);
+            if (completed == firstFrameTcs.Task || segToken.IsCancellationRequested)
+                return;
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        await _opLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (State != RecordingState.Recording ||
+                !ReferenceEquals(_ffmpegProcess, ddaProc) ||
+                firstFrameTcs.Task.IsCompletedSuccessfully ||
+                segToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            _ddaStalledInSession = true;
+            CleanupSegmentResources();
+
+            string ddaStderr;
+            lock (_ffmpegStderr) { ddaStderr = _ffmpegStderr.ToString(); }
+            LogFfmpegFailure(
+                "ddagrab produced 0 frames within 3500ms, switching to gdigrab",
+                _lastFfmpegArgs,
+                string.IsNullOrWhiteSpace(ddaStderr) ? "(0 frames emitted before watchdog timeout)" : ddaStderr);
+
+            if (_segments.Count > 0)
+            {
+                try { if (File.Exists(_segments[^1])) File.Delete(_segments[^1]); } catch { }
+                _segments.RemoveAt(_segments.Count - 1);
+            }
+
+            await StartSegmentCoreAsync(forceGdiFallback: true).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            CleanupFailedSession();
+            SetState(RecordingState.Idle);
+            RaiseError(Loc.T($"切换兼容录屏引擎失败：{ex.Message}", $"Fallback capture start failed: {ex.Message}"));
+        }
+        finally
+        {
+            _opLock.Release();
+        }
     }
 
     private void CleanupSegmentResources()
@@ -413,7 +534,7 @@ public sealed class RecordingCoordinator : IDisposable
         _segmentCts = null;
     }
 
-    private string BuildFfmpegArguments(string outputPath, string? sysPipe, string? micPipe, bool forceGdiFallback)
+    private string BuildFfmpegArguments(string outputPath, string? sysPipe, string? micPipe, bool forceGdiFallback, out bool useDda)
     {
         var s = _settingsService.Settings;
         var encoder = FfmpegLocator.ResolveEncoder(s.Encoder, _ffmpegCaps, out var encoderFamily);
@@ -424,28 +545,37 @@ public sealed class RecordingCoordinator : IDisposable
             OutputResolution.Max720p => 720,
             _ => null
         };
-        string downloadPixFmt = encoderFamily is EncoderFamily.Qsv or EncoderFamily.Amf ? "nv12" : "yuv420p";
+        string downloadPixFmt = encoderFamily is EncoderFamily.Qsv or EncoderFamily.Amf
+            || (_activeSegmentUsesWgc && _wgcCapture?.IsNv12 == true && encoderFamily == EncoderFamily.Nvenc)
+            ? "nv12"
+            : "yuv420p";
         bool directD3d11Encode = encoderFamily == EncoderFamily.Nvenc && !maxOutHeight.HasValue;
         bool allowDda = _ffmpegCaps.HasDdaGrab && !forceGdiFallback;
         var args = new List<string> { "-y", "-hide_banner", "-loglevel warning" };
 
-        bool useDda = false;
+        useDda = false;
         string? videoFilterExpr = null;
         int nextInputIndex = 0;
         string videoMapTarget;
 
         if (_activeSegmentUsesWgc && _wgcCapture != null)
         {
-            args.Add($"-f rawvideo -pix_fmt bgra -s {_wgcCapture.CaptureWidth}x{_wgcCapture.CaptureHeight} -r {s.FrameRate} -i pipe:0");
+            // Stamp real wall-clock timestamps on rawvideo frames + normalize with setpts/fps
+            // so heavy 4K/high-load captures never speed up or desync from audio even if capture fps dips.
+            string colorMeta = _wgcCapture.IsNv12
+                ? " -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709"
+                : string.Empty;
+            args.Add($"-use_wallclock_as_timestamps 1 -f rawvideo -pix_fmt {_wgcCapture.PixelFormat} -s {_wgcCapture.CaptureWidth}x{_wgcCapture.CaptureHeight}{colorMeta} -i pipe:0");
+
             if (maxOutHeight.HasValue)
             {
-                videoFilterExpr = $"[0:v]scale=w=-2:h='min(ih,{maxOutHeight.Value})':flags=fast_bilinear,format={downloadPixFmt}[v]";
-                videoMapTarget = "\"[v]\"";
+                videoFilterExpr = $"[0:v]setpts=PTS-STARTPTS,scale=w=-2:h='min(ih,{maxOutHeight.Value})':flags=fast_bilinear,format={downloadPixFmt},fps={s.FrameRate}[v]";
             }
             else
             {
-                videoMapTarget = "0:v";
+                videoFilterExpr = $"[0:v]setpts=PTS-STARTPTS,fps={s.FrameRate}[v]";
             }
+            videoMapTarget = "\"[v]\"";
             nextInputIndex = 1;
         }
         else if (_activeMode == RecordingMode.Region && _activeRegion != null)
@@ -615,7 +745,7 @@ public sealed class RecordingCoordinator : IDisposable
                 };
                 args.Add($"-c:v {encoder} -preset {preset} -rc vbr -cq {cq} -b:v 0");
                 if (!directD3d11Encode || !useDda)
-                    args.Add("-pix_fmt yuv420p");
+                    args.Add($"-pix_fmt {downloadPixFmt}");
                 break;
             }
             case EncoderFamily.Amf:
@@ -659,6 +789,11 @@ public sealed class RecordingCoordinator : IDisposable
                 _ => "192k"
             };
             args.Add($"-c:a aac -b:a {audioBitrate}");
+        }
+
+        if (useDda)
+        {
+            args.Insert(3, "-stats_period 0.2 -progress pipe:1");
         }
 
         args.Add($"\"{outputPath}\"");

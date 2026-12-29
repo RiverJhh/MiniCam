@@ -1104,6 +1104,12 @@ public partial class ToolbarWindow : Window
         {
             _regionOverlay = new RegionOverlayWindow();
             _regionOverlay.SetExcludeFromCapture(s.ExcludeToolbarFromCapture && _coordinator.State != RecordingState.Idle);
+            _regionOverlay.SetUserLocked(s.RegionFrameLocked);
+            _regionOverlay.LockStateChanged += locked =>
+            {
+                s.RegionFrameLocked = locked;
+                _settingsService.Save();
+            };
             _regionOverlay.RegionChanged += rect =>
             {
                 s.RegionX = rect.PhysicalLeft;

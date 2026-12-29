@@ -16,6 +16,7 @@ public sealed class AppSettings
     public int RegionY { get; set; } = 140;
     public int RegionWidth { get; set; } = 1280;
     public int RegionHeight { get; set; } = 720;
+    public bool RegionFrameLocked { get; set; } = false;
 
     // Video
     public int FrameRate { get; set; } = 60;
