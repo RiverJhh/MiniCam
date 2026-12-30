@@ -490,13 +490,80 @@ public partial class ToolbarWindow : Window
         var fileName = Path.GetFileName(savedPath);
         if (IsVisible)
         {
-            ShowToast(Loc.T($"已保存 {fileName} · 点击打开", $"Saved {fileName} · Click to locate"), isError: false, filePath: savedPath);
+            ShowToast(
+                Loc.T($"已保存 {fileName}", $"Saved {fileName}"),
+                isError: false,
+                filePath: savedPath,
+                durationSec: 4.5);
         }
         else
         {
             _trayService.ShowBalloon(
                 Loc.T("MiniCam 录制完成", "MiniCam Recording Saved"),
                 Loc.T($"已保存：{fileName}", $"Saved: {fileName}"));
+        }
+    }
+
+    private void OpenMediaEditorForFile(string filePath)
+    {
+        if (_coordinator.State != RecordingState.Idle || !File.Exists(filePath))
+            return;
+
+        if (!EnsureFfmpegInstalledInteractive())
+            return;
+
+        var caps = _coordinator.FfmpegCapabilities;
+        if (!caps.IsInstalled)
+        {
+            ShowToast(Loc.T("未找到 FFmpeg，无法编辑媒体文件。", "FFmpeg not found; cannot edit media."), isError: true);
+            return;
+        }
+
+        _autoHideTimer.Stop();
+        _isModalDialogOpen = true;
+        _hotkeyService.IsSuspended = true;
+        MediaEditorSaveSummary? summary = null;
+        try
+        {
+            var dlg = new MediaEditorWindow(caps, filePath, _settingsService);
+            if (IsVisible && !_isRetracted) dlg.Owner = this;
+            dlg.ShowDialog();
+            summary = dlg.SaveSummary;
+        }
+        finally
+        {
+            _isModalDialogOpen = false;
+            _hotkeyService.IsSuspended = false;
+            ReassertTopmostIfNeeded();
+            ScheduleAutoRetractIfDocked();
+        }
+
+        if (summary != null)
+        {
+            NotifyMediaEditorSaved(summary);
+        }
+    }
+
+    private void NotifyMediaEditorSaved(MediaEditorSaveSummary summary)
+    {
+        if (summary.SavedPaths.Count == 0 || string.IsNullOrEmpty(summary.PrimaryPath))
+            return;
+
+        string primaryPath = summary.PrimaryPath;
+        string fileName = Path.GetFileName(primaryPath);
+        string msg = summary.SavedPaths.Count == 1
+            ? Loc.T($"已保存 {fileName} ({summary.PrimaryDetail})", $"Saved {fileName} ({summary.PrimaryDetail})")
+            : Loc.T($"已保存 {summary.SavedPaths.Count} 个导出文件 ({fileName})", $"Saved {summary.SavedPaths.Count} exported files ({fileName})");
+
+        if (IsVisible)
+        {
+            ShowToast(msg, isError: false, filePath: primaryPath, durationSec: 5.5);
+        }
+        else
+        {
+            _trayService.ShowBalloon(
+                Loc.T("MiniCam 导出完成", "MiniCam Export Saved"),
+                msg);
         }
     }
 
@@ -509,12 +576,29 @@ public partial class ToolbarWindow : Window
         _autoHideTimer.Stop();
         _toastFilePath = filePath;
         ToastText.Text = message;
-        ToastDot.Fill = isError
-            ? (System.Windows.Media.Brush)FindResource("RecordRedBrush")
-            : (System.Windows.Media.Brush)FindResource("AccentGreenBrush");
+
+        bool hasFile = !isError && !string.IsNullOrEmpty(filePath);
+        bool badgeApplied = hasFile && FormatBadgeHelper.TryApplyFromFilePath(ToastFormatBadge, ToastFormatBadgeText, filePath!);
+        if (badgeApplied)
+        {
+            ToastDot.Visibility = Visibility.Collapsed;
+            ToastFormatBadge.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            ToastFormatBadge.Visibility = Visibility.Collapsed;
+            ToastDot.Visibility = Visibility.Visible;
+            ToastDot.Fill = isError
+                ? (System.Windows.Media.Brush)FindResource("RecordRedBrush")
+                : (System.Windows.Media.Brush)FindResource("AccentGreenBrush");
+        }
+
+        ToastActionText.Text = Loc.T("点击打开", "Open");
+        ToastActionText.Visibility = hasFile ? Visibility.Visible : Visibility.Collapsed;
+
         ToastBanner.Visibility = Visibility.Visible;
         _toastTimer.Stop();
-        _toastTimer.Interval = TimeSpan.FromSeconds(durationSec ?? (isError ? 4.5 : 3.2));
+        _toastTimer.Interval = TimeSpan.FromSeconds(durationSec ?? (isError ? 4.5 : 3.5));
         _toastTimer.Start();
     }
 
@@ -1263,6 +1347,7 @@ public partial class ToolbarWindow : Window
 
     private async Task ToggleStartStopAsync()
     {
+        if (_isModalDialogOpen) return;
         ClosePopovers();
 
         if (_coordinator.State == RecordingState.Idle)
@@ -1330,7 +1415,7 @@ public partial class ToolbarWindow : Window
 
         ClosePopovers();
         bool isActive = _coordinator.State is RecordingState.Recording or RecordingState.Paused;
-        _historyPopover = new HistoryPopoverWindow(_settingsService, isActive);
+        _historyPopover = new HistoryPopoverWindow(_settingsService, isActive, OpenMediaEditorForFile);
         _historyPopover.Closed += (_, _) =>
         {
             _historyPopover = null;
@@ -1369,16 +1454,22 @@ public partial class ToolbarWindow : Window
 
     private void PositionAndShowPopover(Window popover, FrameworkElement anchor)
     {
-        if (IsVisible) popover.Owner = this;
-        popover.Show();
-        popover.UpdateLayout();
-
         var dpi = VisualTreeHelper.GetDpi(this);
         double sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
         double sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
 
-        var pillTl = PillBorder.PointToScreen(new System.Windows.Point(0, 0));
+        var container = (_isRetracted && PeekTab.Visibility == Visibility.Visible) ? (FrameworkElement)PeekTab : PillBorder;
+        var containerTl = container.PointToScreen(new System.Windows.Point(0, 0));
         var anchorCenter = anchor.PointToScreen(new System.Windows.Point(anchor.ActualWidth / 2, anchor.ActualHeight / 2));
+
+        // Position invisibly on the target monitor BEFORE Show() so it never flashes 1 frame at CW_USEDEFAULT
+        popover.WindowStartupLocation = WindowStartupLocation.Manual;
+        popover.Opacity = 0;
+        popover.Left = anchorCenter.X / sx;
+        popover.Top = containerTl.Y / sy;
+        if (IsVisible) popover.Owner = this;
+        popover.Show();
+        popover.UpdateLayout();
 
         var mon = _monitorService.FindMonitorForPoint((int)anchorCenter.X, (int)anchorCenter.Y, _monitors);
         double monLeft = mon.PhysicalLeft / sx;
@@ -1386,15 +1477,32 @@ public partial class ToolbarWindow : Window
         double monTop = mon.PhysicalTop / sy;
         double monBottom = mon.PhysicalBottom / sy;
 
-        double targetLeft = anchorCenter.X / sx - popover.ActualWidth / 2.0;
-        targetLeft = Math.Clamp(targetLeft, monLeft + 6, monRight - popover.ActualWidth - 6);
+        double targetLeft;
+        double targetTop;
 
-        double belowTop = (pillTl.Y / sy) + PillBorder.ActualHeight + 6;
-        double aboveTop = (pillTl.Y / sy) - popover.ActualHeight - 6;
-        double targetTop = belowTop + popover.ActualHeight <= monBottom - 10 ? belowTop : Math.Max(monTop + 6, aboveTop);
+        if (_isRetracted && _dockEdge == DockEdge.Left)
+        {
+            targetLeft = (containerTl.X / sx) + container.ActualWidth + 6;
+            targetTop = Math.Clamp((anchorCenter.Y / sy) - popover.ActualHeight / 2.0, monTop + 6, monBottom - popover.ActualHeight - 6);
+        }
+        else if (_isRetracted && _dockEdge == DockEdge.Right)
+        {
+            targetLeft = (containerTl.X / sx) - popover.ActualWidth - 6;
+            targetTop = Math.Clamp((anchorCenter.Y / sy) - popover.ActualHeight / 2.0, monTop + 6, monBottom - popover.ActualHeight - 6);
+        }
+        else
+        {
+            targetLeft = anchorCenter.X / sx - popover.ActualWidth / 2.0;
+            targetLeft = Math.Clamp(targetLeft, monLeft + 6, monRight - popover.ActualWidth - 6);
+
+            double belowTop = (containerTl.Y / sy) + container.ActualHeight + 6;
+            double aboveTop = (containerTl.Y / sy) - popover.ActualHeight - 6;
+            targetTop = belowTop + popover.ActualHeight <= monBottom - 10 ? belowTop : Math.Max(monTop + 6, aboveTop);
+        }
 
         popover.Left = targetLeft;
         popover.Top = targetTop;
+        popover.Opacity = 1;
         popover.Activate();
     }
 

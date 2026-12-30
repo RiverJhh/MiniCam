@@ -399,22 +399,64 @@
             </StackPanel>
         </Border>
 
-        <!-- Compact Auto-Dismiss Status Toast (zero modal popups!) -->
+        <!-- Compact Auto-Dismiss Status Toast (zero modal popups, separated action column never clipped!) -->
         <Border x:Name="ToastBanner"
                 HorizontalAlignment="Center"
+                MaxWidth="640"
                 Margin="0,6,0,0"
                 Background="#F41B1D25"
                 BorderBrush="{StaticResource HairlineBorderBrush}"
                 BorderThickness="1"
                 CornerRadius="9"
-                Padding="12,5"
+                Padding="11,5"
                 Visibility="Collapsed"
                 Cursor="Hand"
                 MouseLeftButtonUp="Toast_Click">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Ellipse x:Name="ToastDot" Width="6.5" Height="6.5" Fill="#FF22C55E" Margin="0,0,7,0"/>
-                <TextBlock x:Name="ToastText" Foreground="#FFF4F4F6" FontSize="11.5" MaxWidth="360" TextTrimming="CharacterEllipsis"/>
-            </StackPanel>
+            <Grid VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Col 0: Color-coded MP4 / MKV / GIF Format Badge (or status dot for non-file alerts) -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border x:Name="ToastFormatBadge"
+                            Visibility="Collapsed"
+                            CornerRadius="4"
+                            BorderThickness="1"
+                            Padding="5,1"
+                            Margin="0,0,8,0"
+                            VerticalAlignment="Center">
+                        <TextBlock x:Name="ToastFormatBadgeText"
+                                   Text="MP4"
+                                   FontFamily="Consolas, Segoe UI"
+                                   FontSize="10"
+                                   FontWeight="Bold"/>
+                    </Border>
+                    <Ellipse x:Name="ToastDot" Width="6.5" Height="6.5" Fill="#FF22C55E" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                </StackPanel>
+
+                <!-- Col 1: File Name / Message (only this middle column ever ellipsizes) -->
+                <TextBlock x:Name="ToastText"
+                           Grid.Column="1"
+                           Foreground="#FFF4F4F6"
+                           FontSize="11.5"
+                           TextTrimming="CharacterEllipsis"
+                           TextWrapping="NoWrap"
+                           VerticalAlignment="Center"/>
+
+                <!-- Col 2: Dedicated Action Label (never pushed out or clipped by long file names) -->
+                <TextBlock x:Name="ToastActionText"
+                           Grid.Column="2"
+                           Text="点击打开"
+                           Foreground="#FF38BDF8"
+                           FontSize="11.5"
+                           FontWeight="SemiBold"
+                           Margin="10,0,0,0"
+                           VerticalAlignment="Center"
+                           Visibility="Collapsed"/>
+            </Grid>
         </Border>
     </StackPanel>
     </Grid>

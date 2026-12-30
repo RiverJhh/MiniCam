@@ -57,6 +57,12 @@ public sealed class SettingsService
             _ => 60
         };
 
+        // Direct GIF recording has been replaced by post-recording media editing
+        if (Settings.OutputFormat == OutputFormat.Gif)
+        {
+            Settings.OutputFormat = OutputFormat.Mp4;
+        }
+
         Settings.SystemAudioVolume = Math.Clamp(Settings.SystemAudioVolume, 0f, 2f);
         Settings.MicrophoneVolume = Math.Clamp(Settings.MicrophoneVolume, 0f, 2f);
     }

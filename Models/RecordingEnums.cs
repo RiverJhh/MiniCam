@@ -48,7 +48,14 @@ public enum EncoderChoice
 public enum OutputFormat
 {
     Mp4,
-    Mkv
+    Mkv,
+    Gif
+}
+
+public enum GifCompressionStrategy
+{
+    SmoothnessFirst = 0,
+    ClarityFirst = 1
 }
 
 public enum DockEdge

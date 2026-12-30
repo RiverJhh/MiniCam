@@ -18,7 +18,7 @@
             CornerRadius="7,7,0,0"
             Padding="8,0,6,0">
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <Ellipse Width="7" Height="7" Fill="#9938BDF8" Margin="0,0,7,0"/>
+            <Ellipse Width="7" Height="7" Fill="#9938BDF8" Margin="0,0,6,0"/>
             <TextBlock x:Name="SizeReadout"
                        Text="1920 × 1080"
                        Foreground="#FFE4E4E7"
@@ -44,10 +44,10 @@
                 </StackPanel>
             </Button>
             <Button x:Name="HideFrameBtn" Content="✕" Click="HideFrame_Click"
+                    Style="{StaticResource DialogCloseButtonStyle}"
                     ToolTip="隐藏选区框"
                     Width="20" Height="20"
-                    Background="Transparent" Foreground="#FFA1A1AA" BorderThickness="0"
-                    Cursor="Hand" FontSize="11"/>
+                    FontSize="10.5"/>
         </StackPanel>
     </Border>
 </Window>

@@ -1,0 +1,946 @@
+<Window x:Class="MiniCam.Views.MediaEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        WindowStyle="None"
+        AllowsTransparency="False"
+        Background="#FF1B1C23"
+        WindowStartupLocation="Manual"
+        Topmost="True"
+        ResizeMode="CanResize"
+        Width="1360"
+        Height="820"
+        MinWidth="820"
+        MinHeight="500"
+        SnapsToDevicePixels="True">
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="42"
+                            ResizeBorderThickness="6"
+                            CornerRadius="0"
+                            GlassFrameThickness="0"
+                            UseAeroCaptionButtons="False"/>
+    </shell:WindowChrome.WindowChrome>
+
+    <!-- Flush 0-margin opaque container so resize edges align pixel-perfectly with the visible border -->
+    <Border x:Name="RootBorder"
+            Margin="0"
+            Background="#FF1B1C23"
+            BorderBrush="#36FFFFFF"
+            BorderThickness="1"
+            Padding="16,10,16,14">
+
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="34"/>
+                <RowDefinition Height="10"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- Draggable Window Title Bar -->
+            <Grid Grid.Row="0" Background="Transparent">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Border x:Name="SourceFormatBadge"
+                        Grid.Column="0"
+                        Background="#2E38BDF8"
+                        BorderBrush="#8838BDF8"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        Padding="6,1"
+                        Margin="0,0,9,0"
+                        VerticalAlignment="Center">
+                    <TextBlock x:Name="SourceFormatBadgeText"
+                               Text="MP4"
+                               Foreground="#FF38BDF8"
+                               FontFamily="Consolas, Segoe UI"
+                               FontSize="10.5"
+                               FontWeight="Bold"/>
+                </Border>
+                <TextBlock x:Name="TitleText"
+                           Grid.Column="1"
+                           Text="视频编辑"
+                           Foreground="{StaticResource TextPrimaryBrush}"
+                           FontSize="13.5"
+                           FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center"
+                           Margin="0,0,12,0"/>
+
+                <!-- Clean Custom Close Button -->
+                <Button x:Name="CloseBtn"
+                        Grid.Column="2"
+                        Content="✕"
+                        Click="Close_Click"
+                        Style="{StaticResource DialogCloseButtonStyle}"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        ToolTip="关闭"/>
+            </Grid>
+
+            <!-- Main Two-Column Studio Grid (Adaptive Left Controls | Extra-Large Right Hero Preview) -->
+            <Grid Grid.Row="2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="0.33*" MinWidth="348" MaxWidth="410"/>
+                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition Width="0.67*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- ==================== LEFT COLUMN: Source Preview, Trim & Export Controls ==================== -->
+                <Grid Grid.Column="0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <TextBlock x:Name="LeftSectionHeader"
+                               Grid.Row="0"
+                               Text="原素材与裁剪（点击画面播放/暂停）"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               FontSize="11.5"
+                               Margin="0,0,0,6"/>
+
+                    <!-- Live Source Media Preview (Supports MP4, MKV, and animated GIF scrubbing!) -->
+                    <Border Grid.Row="1"
+                            MinHeight="84"
+                            Background="#FF0D0E14"
+                            BorderBrush="{StaticResource HairlineBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            ClipToBounds="True"
+                            Margin="0,0,0,6"
+                            Cursor="Hand"
+                            MouseLeftButtonDown="Preview_MouseLeftButtonDown">
+                        <Grid>
+                            <MediaElement x:Name="PreviewPlayer"
+                                          LoadedBehavior="Manual"
+                                          UnloadedBehavior="Manual"
+                                          ScrubbingEnabled="True"
+                                          IsMuted="True"
+                                          Stretch="Uniform"
+                                          MediaOpened="PreviewPlayer_MediaOpened"
+                                          MediaEnded="PreviewPlayer_MediaEnded"
+                                          MediaFailed="PreviewPlayer_MediaFailed"/>
+
+                            <!-- Animated GIF Source Renderer (also serves as poster fallback on MediaFailed) -->
+                            <Image x:Name="SourceImageFallback"
+                                   Stretch="Uniform"
+                                   RenderOptions.BitmapScalingMode="HighQuality"
+                                   Visibility="Collapsed"/>
+
+                            <Border x:Name="FallbackHintPill"
+                                    Visibility="Collapsed"
+                                    Background="#CC16171C"
+                                    BorderBrush="#33FFFFFF"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Padding="8,3"
+                                    Margin="8"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Top"
+                                    IsHitTestVisible="False">
+                                <TextBlock x:Name="FallbackHintText"
+                                           Text="静态预览 · 仍可正常裁剪与导出"
+                                           Foreground="#FFA1A1AA"
+                                           FontSize="10.5"/>
+                            </Border>
+
+                            <!-- Optically Centered Play Circle -->
+                            <Border x:Name="PlayOverlay"
+                                    Width="48" Height="48"
+                                    CornerRadius="24"
+                                    Background="#B816171C"
+                                    BorderBrush="#66FFFFFF"
+                                    BorderThickness="1.2"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    IsHitTestVisible="False">
+                                <Path Data="M0,0 L15,9.5 L0,19 Z"
+                                      Fill="White"
+                                      Width="15" Height="19"
+                                      Stretch="Fill"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center"
+                                      Margin="3,0,0,0"/>
+                            </Border>
+
+                            <!-- Resolution & Trimmed Length Badge -->
+                            <Border Background="#CC16171C"
+                                    CornerRadius="6"
+                                    Padding="7,3"
+                                    Margin="8"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Bottom"
+                                    IsHitTestVisible="False">
+                                <TextBlock x:Name="SourceInfoText"
+                                           Text="…"
+                                           Foreground="#FFE4E4E7"
+                                           FontFamily="Consolas, Segoe UI"
+                                           FontSize="11"/>
+                            </Border>
+                        </Grid>
+                    </Border>
+
+                    <!-- Dual-Thumb Trim Bar & Readout -->
+                    <StackPanel Grid.Row="2" Margin="0,0,0,9">
+                        <Canvas x:Name="TrimCanvas"
+                                Height="26"
+                                Background="Transparent"
+                                SizeChanged="TrimCanvas_SizeChanged"
+                                MouseLeftButtonDown="TrimCanvas_MouseLeftButtonDown">
+                            <Border x:Name="TrackBg" Height="6" CornerRadius="3" Background="#2AFFFFFF" Canvas.Top="10"/>
+                            <Border x:Name="RangeBar" Height="6" CornerRadius="3" Background="{StaticResource AccentBlueBrush}" Canvas.Top="10"/>
+                            <Border x:Name="LeftMask" Height="6" CornerRadius="3,0,0,3" Background="#88090A0F" Canvas.Top="10" IsHitTestVisible="False"/>
+                            <Border x:Name="RightMask" Height="6" CornerRadius="0,3,3,0" Background="#88090A0F" Canvas.Top="10" IsHitTestVisible="False"/>
+                            <Border x:Name="PlayheadLine" Width="2" Height="16" CornerRadius="1" Background="White" Canvas.Top="5" IsHitTestVisible="False"/>
+                            <Border x:Name="StartThumb" Width="12" Height="22" CornerRadius="4"
+                                    Background="#FF38BDF8" BorderBrush="White" BorderThickness="1.5"
+                                    Canvas.Top="2" Cursor="SizeWE"
+                                    MouseLeftButtonDown="StartThumb_MouseLeftButtonDown">
+                                <Rectangle Width="2" Height="8" Fill="#CC0D1117" RadiusX="1" RadiusY="1"/>
+                            </Border>
+                            <Border x:Name="EndThumb" Width="12" Height="22" CornerRadius="4"
+                                    Background="#FF38BDF8" BorderBrush="White" BorderThickness="1.5"
+                                    Canvas.Top="2" Cursor="SizeWE"
+                                    MouseLeftButtonDown="EndThumb_MouseLeftButtonDown">
+                                <Rectangle Width="2" Height="8" Fill="#CC0D1117" RadiusX="1" RadiusY="1"/>
+                            </Border>
+                        </Canvas>
+
+                        <Grid Margin="0,3,0,0">
+                            <TextBlock x:Name="TrimReadoutText"
+                                       Text="00:00.0 – 00:00.0 · 0.0s"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       FontFamily="Consolas, Segoe UI"
+                                       FontSize="11"
+                                       VerticalAlignment="Center"/>
+                            <Button x:Name="ResetTrimBtn"
+                                    Content="重置全长"
+                                    Click="ResetTrim_Click"
+                                    HorizontalAlignment="Right"
+                                    Style="{StaticResource GhostButtonStyle}"
+                                    Padding="8,2" FontSize="11"/>
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- Unified Export Controls: Format Selector + Video / GIF Settings -->
+                    <StackPanel x:Name="ControlsPanel" Grid.Row="3">
+                        <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,0,0,9"/>
+
+                        <!-- Export Format Segmented Selector (MP4 / MKV / GIF) -->
+                        <TextBlock x:Name="ExportFormatLabel"
+                                   Text="导出格式"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   FontSize="11.5"
+                                   Margin="0,0,0,5"/>
+                        <Border Background="#FF22242E"
+                                BorderBrush="{StaticResource HairlineBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="3"
+                                Margin="0,0,0,9">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="4"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="4"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="FormatMp4Btn" Grid.Column="0" Content="MP4" Click="ExportFormat_Click" Tag="Mp4"
+                                        Style="{StaticResource GhostButtonStyle}" BorderThickness="0" Height="27" Padding="0"
+                                        FontFamily="Consolas, Segoe UI" FontSize="12" FontWeight="Bold"/>
+                                <Button x:Name="FormatMkvBtn" Grid.Column="2" Content="MKV" Click="ExportFormat_Click" Tag="Mkv"
+                                        Style="{StaticResource GhostButtonStyle}" BorderThickness="0" Height="27" Padding="0"
+                                        FontFamily="Consolas, Segoe UI" FontSize="12" FontWeight="Bold"/>
+                                <Button x:Name="FormatGifBtn" Grid.Column="4" Content="GIF" Click="ExportFormat_Click" Tag="Gif"
+                                        Style="{StaticResource GhostButtonStyle}" BorderThickness="0" Height="27" Padding="0"
+                                        FontFamily="Consolas, Segoe UI" FontSize="12" FontWeight="Bold"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- ==================== VIDEO EXPORT SETTINGS (Size Reduction + Live Estimate) ==================== -->
+                        <StackPanel x:Name="VideoSettingsPanel">
+                            <TextBlock x:Name="VideoCompressLabel"
+                                       Text="体积压缩"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       FontSize="11.5"
+                                       Margin="0,0,0,6"/>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="5"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="5"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="5"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="TierOrigBtn" Grid.Column="0" Click="VideoTier_Click" Tag="Original"
+                                        Style="{StaticResource GhostButtonStyle}" Height="42" Padding="2,4">
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <TextBlock x:Name="TierOrigTitle" Text="原画裁剪" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                        <TextBlock x:Name="TierOrigSub" Text="保持原画" FontSize="9.5" Opacity="0.75" HorizontalAlignment="Center" Margin="0,1,0,0"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="TierLightBtn" Grid.Column="2" Click="VideoTier_Click" Tag="Light"
+                                        Style="{StaticResource GhostButtonStyle}" Height="42" Padding="2,4">
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <TextBlock x:Name="TierLightTitle" Text="轻度压缩" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                        <TextBlock x:Name="TierLightSub" Text="约省 40%" FontSize="9.5" Opacity="0.75" HorizontalAlignment="Center" Margin="0,1,0,0"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="TierMediumBtn" Grid.Column="4" Click="VideoTier_Click" Tag="Medium"
+                                        Style="{StaticResource GhostButtonStyle}" Height="42" Padding="2,4">
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <TextBlock x:Name="TierMediumTitle" Text="中度压缩" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                        <TextBlock x:Name="TierMediumSub" Text="约省 65%" FontSize="9.5" Opacity="0.75" HorizontalAlignment="Center" Margin="0,1,0,0"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="TierExtremeBtn" Grid.Column="6" Click="VideoTier_Click" Tag="Extreme"
+                                        Style="{StaticResource GhostButtonStyle}" Height="42" Padding="2,4">
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <TextBlock x:Name="TierExtremeTitle" Text="极限压缩" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                        <TextBlock x:Name="TierExtremeSub" Text="约省 80%" FontSize="9.5" Opacity="0.75" HorizontalAlignment="Center" Margin="0,1,0,0"/>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+
+                            <!-- Export Audio Switch (Dimmed & disabled when source has no audio track) -->
+                            <Grid x:Name="IncludeAudioRow" Background="Transparent" Margin="0,0,0,10">
+                                <TextBlock x:Name="IncludeAudioLabel"
+                                           Text="导出音频"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           FontSize="12"
+                                           VerticalAlignment="Center"/>
+                                <CheckBox x:Name="IncludeAudioCheck"
+                                          HorizontalAlignment="Right"
+                                          Style="{StaticResource SwitchCheckBoxStyle}"
+                                          Click="IncludeAudioToggle_Changed"/>
+                            </Grid>
+
+                            <!-- Live Size Reduction Estimate Card -->
+                            <Border Background="#12FFFFFF"
+                                    BorderBrush="{StaticResource HairlineBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="11,9"
+                                    Margin="0,0,0,12">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid Grid.Row="0">
+                                        <TextBlock x:Name="EstimateSizeTitle"
+                                                   Text="预估导出体积"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   FontSize="11.5"
+                                                   VerticalAlignment="Center"/>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <TextBlock x:Name="EstimateSourceSizeText"
+                                                       Text="—"
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       FontFamily="Consolas, Segoe UI"
+                                                       FontSize="11.5"
+                                                       VerticalAlignment="Center"/>
+                                            <TextBlock Text=" → "
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       FontSize="11.5"
+                                                       VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="EstimateOutputSizeText"
+                                                       Text="—"
+                                                       Foreground="#FF4ADE80"
+                                                       FontFamily="Consolas, Segoe UI"
+                                                       FontSize="12.5"
+                                                       FontWeight="Bold"
+                                                       VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock x:Name="EstimateMetaHintText"
+                                               Grid.Row="1"
+                                               Text="—"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               FontSize="10.5"
+                                               Margin="0,4,0,0"/>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- ==================== GIF EXPORT SETTINGS (Exact Existing Workflow) ==================== -->
+                        <StackPanel x:Name="GifSettingsPanel" Visibility="Collapsed">
+                            <!-- Target Size -->
+                            <TextBlock x:Name="TargetSizeLabel"
+                                       Text="目标大小"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       FontSize="11.5"
+                                       Margin="0,0,0,5"/>
+                            <Grid Margin="0,0,0,9">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+
+                                <Button x:Name="Preset5Btn" Grid.Column="0" Content="5 MB" Click="PresetSize_Click" Tag="5"
+                                        Style="{StaticResource GhostButtonStyle}" Height="28" Padding="8,0" FontSize="11.5" Margin="0,0,5,0"/>
+                                <Button x:Name="Preset10Btn" Grid.Column="1" Content="10 MB" Click="PresetSize_Click" Tag="10"
+                                        Style="{StaticResource GhostButtonStyle}" Height="28" Padding="8,0" FontSize="11.5" Margin="0,0,5,0"/>
+                                <Button x:Name="Preset20Btn" Grid.Column="2" Content="20 MB" Click="PresetSize_Click" Tag="20"
+                                        Style="{StaticResource GhostButtonStyle}" Height="28" Padding="8,0" FontSize="11.5" Margin="0,0,6,0"/>
+
+                                <Border x:Name="CustomSizeContainer"
+                                        Grid.Column="3"
+                                        Height="28"
+                                        Background="#FF262832"
+                                        BorderBrush="{StaticResource HairlineBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="8,0">
+                                    <Grid VerticalAlignment="Center">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="CustomPrefixLabel"
+                                                   Grid.Column="0"
+                                                   Text="自定义"
+                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                   FontSize="11.5"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,6,0"/>
+                                        <TextBox x:Name="CustomSizeBox"
+                                                 Grid.Column="1"
+                                                 Background="Transparent"
+                                                 BorderThickness="0"
+                                                 Foreground="{StaticResource TextPrimaryBrush}"
+                                                 CaretBrush="White"
+                                                 FontSize="12"
+                                                 TextAlignment="Right"
+                                                 VerticalContentAlignment="Center"
+                                                 Text="10"
+                                                 GotKeyboardFocus="CustomSizeBox_FocusChanged"
+                                                 LostKeyboardFocus="CustomSizeBox_FocusChanged"
+                                                 TextChanged="CustomSizeBox_TextChanged"/>
+                                        <TextBlock Grid.Column="2"
+                                                   Text="MB"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   FontSize="11.5"
+                                                   VerticalAlignment="Center"
+                                                   Margin="4,0,0,0"/>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+
+                            <!-- Compression Strategy -->
+                            <TextBlock x:Name="StrategyLabel"
+                                       Text="压缩策略"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       FontSize="11.5"
+                                       Margin="0,0,0,5"/>
+                            <Border Background="#FF22242E"
+                                    BorderBrush="{StaticResource HairlineBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="3"
+                                    Margin="0,0,0,3">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="4"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="SmoothnessFirstBtn" Grid.Column="0" Content="流畅度优先" Click="Strategy_Click" Tag="Smoothness"
+                                            Style="{StaticResource GhostButtonStyle}" BorderThickness="0" Height="26" Padding="0" FontSize="12"/>
+                                    <Button x:Name="ClarityFirstBtn" Grid.Column="2" Content="清晰度优先" Click="Strategy_Click" Tag="Clarity"
+                                            Style="{StaticResource GhostButtonStyle}" BorderThickness="0" Height="26" Padding="0" FontSize="12"/>
+                                </Grid>
+                            </Border>
+                            <TextBlock x:Name="StrategyHintText"
+                                       Text="优先保留高帧率流畅度，超体积时先缩分辨率再降帧率"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       FontSize="11"
+                                       Margin="2,0,0,8"/>
+
+                            <!-- GIF Loop Switch -->
+                            <Grid Margin="0,0,0,8">
+                                <TextBlock x:Name="LoopLabel"
+                                           Text="GIF 循环播放"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           FontSize="12"
+                                           VerticalAlignment="Center"/>
+                                <CheckBox x:Name="LoopCheck"
+                                          HorizontalAlignment="Right"
+                                          Style="{StaticResource SwitchCheckBoxStyle}"
+                                          Click="LoopToggle_Changed"/>
+                            </Grid>
+
+                            <!-- Live Quality Warning when clip is too long / target size is too tight -->
+                            <Border x:Name="GifQualityWarningBanner"
+                                    Visibility="Collapsed"
+                                    Background="#22F59E0B"
+                                    BorderBrush="#66F59E0B"
+                                    BorderThickness="1"
+                                    CornerRadius="7"
+                                    Padding="8,5"
+                                    Margin="0,0,0,8">
+                                <TextBlock x:Name="GifQualityWarningText"
+                                           Text=""
+                                           Foreground="#FFFBBF24"
+                                           FontSize="10.5"
+                                           TextWrapping="Wrap"
+                                           LineHeight="15"/>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- Generation Progress Bar -->
+                    <StackPanel x:Name="ProgressPanel" Grid.Row="4" Visibility="Collapsed" Margin="0,0,0,8">
+                        <TextBlock x:Name="ProgressStatusText"
+                                   Text="正在处理…"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   FontSize="11.5"
+                                   Margin="0,0,0,5"/>
+                        <Border Height="5" CornerRadius="2.5" Background="#22FFFFFF" ClipToBounds="True">
+                            <Border x:Name="ProgressFill" Height="5" CornerRadius="2.5" Background="{StaticResource AccentBlueBrush}" HorizontalAlignment="Left" Width="0"/>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Primary Generate Action Button -->
+                    <Grid Grid.Row="5">
+                        <Button x:Name="GenerateBtn"
+                                Content="生成 MP4 预览"
+                                Click="Generate_Click"
+                                Style="{StaticResource PrimaryAccentButtonStyle}"
+                                Height="34"/>
+                        <Button x:Name="AbortGenBtn"
+                                Content="中止生成"
+                                Click="AbortGen_Click"
+                                Style="{StaticResource GhostButtonStyle}"
+                                Height="34"
+                                Visibility="Collapsed"/>
+                    </Grid>
+                </Grid>
+
+                <!-- Hairline Vertical Divider -->
+                <Border Grid.Column="1" Width="1" Background="{StaticResource DividerBrush}" HorizontalAlignment="Center"/>
+
+                <!-- ==================== RIGHT COLUMN: Large Hero Output Preview + Horizontal Bottom Strip ==================== -->
+                <Grid Grid.Column="2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Right Preview Header -->
+                    <Grid Grid.Row="0" Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="RightSectionHeader"
+                                   Grid.Column="0"
+                                   Text="已生成效果预览"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   FontSize="11.5"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock x:Name="SelectedMetaTop"
+                                   Grid.Column="1"
+                                   Text=""
+                                   Foreground="#FF4ADE80"
+                                   FontFamily="Consolas, Segoe UI"
+                                   FontSize="11.5"
+                                   FontWeight="SemiBold"
+                                   HorizontalAlignment="Right"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="12,0,2,0"/>
+                    </Grid>
+
+                    <!-- Large Live Output Showcase (Plays Generated Video & Animated GIF + Integrated Scrub Bar!) -->
+                    <Border Grid.Row="1"
+                            MinHeight="180"
+                            Background="#FF0D0E14"
+                            BorderBrush="{StaticResource HairlineBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            ClipToBounds="True"
+                            Margin="0,0,0,12">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <!-- Unobstructed Video / GIF Viewport -->
+                            <Grid Grid.Row="0">
+                                <!-- Empty Placeholder before first generation -->
+                                <StackPanel x:Name="EmptyPlaceholder"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            Margin="28">
+                                    <Border Width="48" Height="48" CornerRadius="12" Background="#14FFFFFF" HorizontalAlignment="Center" Margin="0,0,0,10">
+                                        <Path Data="M4,3 L14,9 L4,15 Z" Fill="#55FFFFFF" Width="16" Height="16" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="2,0,0,0"/>
+                                    </Border>
+                                    <TextBlock x:Name="EmptyTitle"
+                                               Text="暂无已生成的预览"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               FontSize="13"
+                                               FontWeight="SemiBold"
+                                               HorizontalAlignment="Center"
+                                               Margin="0,0,0,5"/>
+                                    <TextBlock x:Name="EmptySub"
+                                               Text="在左侧设置裁剪长度、压缩档位与目标格式后点击生成预览&#x0a;生成的多个版本将横向排列在下方，可自由对比并保存"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               FontSize="11.5"
+                                               TextAlignment="Center"
+                                               LineHeight="18"
+                                               HorizontalAlignment="Center"/>
+                                </StackPanel>
+
+                                <!-- Live Animated GIF Renderer -->
+                                <Image x:Name="GifPreviewImage"
+                                       Stretch="Uniform"
+                                       RenderOptions.BitmapScalingMode="HighQuality"
+                                       Visibility="Collapsed"
+                                       Cursor="Hand"
+                                       MouseLeftButtonDown="GifPreview_MouseLeftButtonDown"/>
+
+                                <!-- Replay Pill for non-looping GIFs -->
+                                <Border x:Name="GifReplayOverlay"
+                                        Visibility="Collapsed"
+                                        Background="#C816171C"
+                                        BorderBrush="#55FFFFFF"
+                                        BorderThickness="1"
+                                        CornerRadius="16"
+                                        Padding="12,6"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        Cursor="Hand"
+                                        MouseLeftButtonDown="GifPreview_MouseLeftButtonDown">
+                                    <TextBlock x:Name="GifReplayText" Text="↻ 重播（单次播放）" Foreground="White" FontSize="11.5" FontWeight="SemiBold"/>
+                                </Border>
+
+                                <!-- Live Generated Video Player (MP4 / MKV) -->
+                                <Grid x:Name="ResultVideoContainer"
+                                      Visibility="Collapsed"
+                                      Background="Transparent"
+                                      Cursor="Hand"
+                                      MouseLeftButtonDown="ResultVideo_MouseLeftButtonDown">
+                                    <MediaElement x:Name="ResultVideoPlayer"
+                                                  LoadedBehavior="Manual"
+                                                  UnloadedBehavior="Manual"
+                                                  ScrubbingEnabled="True"
+                                                  IsMuted="False"
+                                                  Stretch="Uniform"
+                                                  MediaOpened="ResultVideoPlayer_MediaOpened"
+                                                  MediaEnded="ResultVideoPlayer_MediaEnded"
+                                                  MediaFailed="ResultVideoPlayer_MediaFailed"/>
+
+                                    <Image x:Name="ResultVideoFallbackImage"
+                                           Stretch="Uniform"
+                                           RenderOptions.BitmapScalingMode="HighQuality"
+                                           Visibility="Collapsed"/>
+
+                                    <Border x:Name="ResultPlayOverlay"
+                                            Width="54" Height="54"
+                                            CornerRadius="27"
+                                            Background="#B816171C"
+                                            BorderBrush="#66FFFFFF"
+                                            BorderThickness="1.2"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            IsHitTestVisible="False">
+                                        <Path Data="M0,0 L16,10 L0,20 Z"
+                                              Fill="White"
+                                              Width="16" Height="20"
+                                              Stretch="Fill"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              Margin="3,0,0,0"/>
+                                    </Border>
+                                </Grid>
+                            </Grid>
+
+                            <!-- Integrated Bottom Scrub & Transport Bar (Works for MP4, MKV, and GIF!) -->
+                            <Border x:Name="ResultTransportBar"
+                                    Grid.Row="1"
+                                    Visibility="Collapsed"
+                                    Background="#FF14151C"
+                                    BorderBrush="#1EFFFFFF"
+                                    BorderThickness="0,1,0,0"
+                                    Padding="10,6">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <Button x:Name="ResultTransportPlayBtn"
+                                            Grid.Column="0"
+                                            Click="ResultTransportPlay_Click"
+                                            Style="{StaticResource ToolbarIconButtonStyle}"
+                                            Width="26" Height="26"
+                                            Margin="0,0,6,0"
+                                            ToolTip="播放 / 暂停">
+                                        <Grid>
+                                            <Path x:Name="ResultPlayIcon" Data="M4,2 L13,7.5 L4,13 Z" Fill="#FFF4F4F6" Width="10" Height="11" Stretch="Uniform" Margin="1,0,0,0"/>
+                                            <Path x:Name="ResultPauseIcon" Data="M3,2 L6,2 L6,13 L3,13 Z M9,2 L12,2 L12,13 L9,13 Z" Fill="#FFF4F4F6" Width="10" Height="11" Stretch="Uniform" Visibility="Collapsed"/>
+                                        </Grid>
+                                    </Button>
+
+                                    <TextBlock x:Name="ResultCurTimeText"
+                                               Grid.Column="1"
+                                               Text="00:00.0"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               FontFamily="Consolas, Segoe UI"
+                                               FontSize="10.5"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,8,0"/>
+
+                                    <Canvas x:Name="ResultScrubCanvas"
+                                            Grid.Column="2"
+                                            Height="22"
+                                            Background="Transparent"
+                                            Cursor="Hand"
+                                            VerticalAlignment="Center"
+                                            SizeChanged="ResultScrubCanvas_SizeChanged"
+                                            MouseLeftButtonDown="ResultScrubCanvas_MouseLeftButtonDown">
+                                        <Border x:Name="ResultScrubTrackBg" Height="4" CornerRadius="2" Background="#2CFFFFFF" Canvas.Top="9" IsHitTestVisible="False"/>
+                                        <Border x:Name="ResultScrubFill" Height="4" CornerRadius="2" Background="{StaticResource AccentBlueBrush}" Canvas.Top="9" IsHitTestVisible="False"/>
+                                        <Ellipse x:Name="ResultScrubThumb" Width="12" Height="12" Fill="White" Stroke="#44000000" StrokeThickness="1" Canvas.Top="5" IsHitTestVisible="False"/>
+                                    </Canvas>
+
+                                    <TextBlock x:Name="ResultTotalTimeText"
+                                               Grid.Column="3"
+                                               Text="00:00.0"
+                                               Foreground="{StaticResource TextMutedBrush}"
+                                               FontFamily="Consolas, Segoe UI"
+                                               FontSize="10.5"
+                                               VerticalAlignment="Center"
+                                               Margin="8,0,0,0"/>
+
+                                    <Button x:Name="ResultMuteBtn"
+                                            Grid.Column="4"
+                                            Click="ResultMute_Click"
+                                            Style="{StaticResource GhostButtonStyle}"
+                                            Padding="7,2"
+                                            Height="24"
+                                            FontSize="10.5"
+                                            Margin="10,0,0,0"
+                                            Content="🔊 有声"/>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </Border>
+
+                    <!-- Horizontal Variant Strip Header -->
+                    <Grid Grid.Row="2" Margin="0,0,0,6">
+                        <TextBlock x:Name="VariantsHeaderText"
+                                   Text="已生成版本（点击切换预览）"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   FontSize="11.5"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock x:Name="VariantsCountText"
+                                   Text="0"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   FontFamily="Consolas, Segoe UI"
+                                   FontSize="11"
+                                   HorizontalAlignment="Right"
+                                   VerticalAlignment="Center"/>
+                    </Grid>
+
+                    <!-- Horizontal Variant Cards Strip -->
+                    <Border Grid.Row="3"
+                            Background="#0CFFFFFF"
+                            BorderBrush="{StaticResource HairlineBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="9"
+                            Height="106"
+                            Padding="8,6"
+                            Margin="0,0,0,10">
+                        <Grid>
+                            <TextBlock x:Name="StripEmptyHint"
+                                       Text="生成的多个版本将横向排列在这里，支持 MP4 / MKV / GIF 混合对比与保存"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       FontSize="11.5"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"/>
+
+                            <ScrollViewer x:Name="VariantsScroll"
+                                          HorizontalScrollBarVisibility="Auto"
+                                          VerticalScrollBarVisibility="Disabled">
+                                <ItemsControl x:Name="VariantsList">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{Binding RowBackground}"
+                                                    BorderBrush="{Binding RowBorderBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="8"
+                                                    Width="214"
+                                                    Padding="9,7"
+                                                    Margin="0,0,8,0"
+                                                    Cursor="Hand"
+                                                    MouseLeftButtonDown="VariantCard_Click">
+                                                <StackPanel>
+                                                    <!-- Row 1: #1 + Format Badge + Actual MB + Right Metric -->
+                                                    <Grid Margin="0,0,0,3">
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding TagLabel}"
+                                                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                                                       FontFamily="Consolas, Segoe UI"
+                                                                       FontSize="10.5"
+                                                                       FontWeight="SemiBold"
+                                                                       VerticalAlignment="Center"
+                                                                       Margin="0,0,5,0"/>
+                                                            <Border Background="{Binding FormatBadgeBackground}"
+                                                                    BorderBrush="{Binding FormatBadgeBorder}"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="4"
+                                                                    Padding="4,0"
+                                                                    Margin="0,0,6,0"
+                                                                    VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding FormatBadgeText}"
+                                                                           Foreground="{Binding FormatBadgeForeground}"
+                                                                           FontFamily="Consolas, Segoe UI"
+                                                                           FontSize="9"
+                                                                           FontWeight="Bold"/>
+                                                            </Border>
+                                                            <TextBlock Text="{Binding SizeDisplay}"
+                                                                       Foreground="{Binding SizeBrush}"
+                                                                       FontFamily="Consolas, Segoe UI"
+                                                                       FontSize="11.5"
+                                                                       FontWeight="SemiBold"
+                                                                       VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                        <TextBlock Text="{Binding RightMetric}"
+                                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                                   FontFamily="Consolas, Segoe UI"
+                                                                   FontSize="10"
+                                                                   HorizontalAlignment="Right"
+                                                                   VerticalAlignment="Center"/>
+                                                    </Grid>
+
+                                                    <!-- Row 2: Resolution + Quality / Strategy -->
+                                                    <TextBlock Text="{Binding DetailLine}"
+                                                               Foreground="{StaticResource TextMutedBrush}"
+                                                               FontSize="10.5"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Margin="0,0,0,6"/>
+
+                                                    <!-- Row 3: Per-Card Save & Delete Buttons -->
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="6"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <Button Grid.Column="0"
+                                                                Content="{Binding SaveButtonLabel}"
+                                                                Click="SaveVariant_Click"
+                                                                Tag="{Binding}"
+                                                                Style="{StaticResource GhostButtonStyle}"
+                                                                Foreground="{Binding SaveButtonForeground}"
+                                                                BorderBrush="{Binding SaveButtonBorderBrush}"
+                                                                Background="{Binding SaveButtonBackground}"
+                                                                Padding="0,2"
+                                                                FontSize="11"/>
+                                                        <Button Grid.Column="2"
+                                                                Content="{Binding DeleteButtonLabel}"
+                                                                Click="DeleteVariant_Click"
+                                                                Tag="{Binding}"
+                                                                Style="{StaticResource DangerGhostButtonStyle}"
+                                                                Padding="0,2"
+                                                                FontSize="11"/>
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+
+                    <!-- Bottom Right Footer: Status + Open Folder Link + Save All -->
+                    <Grid Grid.Row="4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,12,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="SaveSummaryText"
+                                       Grid.Column="0"
+                                       Text=""
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       FontSize="11.5"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <Button x:Name="OpenSavedFolderBtn"
+                                    Grid.Column="1"
+                                    Visibility="Collapsed"
+                                    Click="OpenSavedFolder_Click"
+                                    Cursor="Hand"
+                                    Focusable="False"
+                                    VerticalAlignment="Center"
+                                    Margin="10,0,0,0">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <TextBlock x:Name="LinkText"
+                                                   Text="{TemplateBinding Content}"
+                                                   Foreground="#FF38BDF8"
+                                                   FontSize="11.5"
+                                                   FontWeight="SemiBold"
+                                                   TextDecorations="Underline"
+                                                   VerticalAlignment="Center"/>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="LinkText" Property="Foreground" Value="#FF7DD3FC"/>
+                                            </Trigger>
+                                            <Trigger Property="IsPressed" Value="True">
+                                                <Setter TargetName="LinkText" Property="Foreground" Value="#FF0EA5E9"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                        </Grid>
+                        <Button x:Name="SaveAllBtn"
+                                Grid.Column="1"
+                                Content="保存全部"
+                                Click="SaveAll_Click"
+                                Style="{StaticResource PrimaryAccentButtonStyle}"
+                                HorizontalAlignment="Right"
+                                Height="34"
+                                Padding="18,0"
+                                IsEnabled="False"/>
+                    </Grid>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

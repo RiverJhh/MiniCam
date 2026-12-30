@@ -33,9 +33,9 @@ Ultra-minimal, GPU-accelerated floating screen recorder for Windows 10/11 — no
   Zero virtual audio drivers; isolates audio from the target window only (Win10/11), with optional separate System + Mic audio tracks.  
   免虚拟声卡，支持单窗口模式仅录目标窗口音效（屏蔽其他提示音），可选系统声与麦克风独立分音轨保存。
 
-- **GPU Encoding & Compact Size / 全显卡硬编与小体积压缩**  
-  Auto-detects NVIDIA NVENC (H.264 / H.265 / AV1), AMD AMF, Intel QSV, or CPU x264; supports MP4 / MKV, lossless Pause/Resume, 5 quality tiers, and resolution scaling.  
-  自动探测 N/A/I 显卡硬编，支持 MP4/MKV、暂停无损续录、5 档画质与输出分辨率缩放。
+- **GPU Encoding & Built-in Media Editor / 全显卡硬编与内置剪辑压缩**  
+  Auto-detects NVIDIA NVENC (H.264 / H.265 / AV1), AMD AMF, Intel QSV, or CPU x264; includes a non-destructive post-recording editor for trimming, ratio-based size compression, audio toggle, MP4/MKV/GIF conversion with target MB budget, and side-by-side preview.  
+  自动探测 N/A/I 显卡硬编，支持 MP4/MKV 与暂停无损续录；内置无损剪辑压缩工坊，可对录像裁剪长度、按比例压缩体积、开关音轨或一键转目标体积 GIF 并多版本同屏对比。
 
 - **Zero-Setup & Bilingual / 开箱即用与中英双语**  
   Built-in one-click portable FFmpeg installer, auto-detected Chinese/English UI, global hotkeys (`F12` / `Shift+F12`), and optional launch at startup.  
@@ -49,8 +49,8 @@ Download from [Releases](https://github.com/RiverJhh/MiniCam/releases):
 
 | Edition / 版本 | File / 文件 | Size / 大小 | Notes / 说明 |
 | :--- | :--- | :---: | :--- |
-| **Standalone / 独立版** | `MiniCam-Standalone.exe` | ~71.5 MB | Recommended · Self-contained .NET 9 / 推荐，内嵌运行库双击即用 |
-| **Lite / 轻量版** | `MiniCam-Lite.exe` | ~2.0 MB | Requires [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/9.0) / 需已装 .NET 9 |
+| **Standalone / 独立版** | `MiniCam-Standalone.exe` | ~71.8 MB | Recommended · Self-contained .NET 9 / 推荐，内嵌运行库双击即用 |
+| **Lite / 轻量版** | `MiniCam-Lite.exe` | ~2.4 MB | Requires [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/9.0) / 需已装 .NET 9 |
 
 ---
 

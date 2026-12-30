@@ -7,8 +7,8 @@ $liteDir = Join-Path $releases "MiniCam-Lite"
 Stop-Process -Name MiniCam -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 300
 
-if (Test-Path $standaloneDir) { Remove-Item -Recurse -Force $standaloneDir }
-if (Test-Path $liteDir) { Remove-Item -Recurse -Force $liteDir }
+if (Test-Path $standaloneDir) { Get-ChildItem $standaloneDir -Force | Remove-Item -Recurse -Force }
+if (Test-Path $liteDir) { Get-ChildItem $liteDir -Force | Remove-Item -Recurse -Force }
 
 Write-Host "=== Building Standalone (Self-Contained .NET 9) ==="
 dotnet publish "$root\MiniCam.csproj" -c Release -r win-x64 --self-contained true `

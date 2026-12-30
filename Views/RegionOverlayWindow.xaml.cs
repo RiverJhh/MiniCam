@@ -313,14 +313,14 @@ public partial class RegionOverlayWindow : Window
         }
         else if (_isUserLocked)
         {
-            // Locked idle visual: faded dashed sky-blue border with hidden handles & full OS click-through
+            // Locked idle visual: clearly visible softened dashed sky-blue border with hidden handles & full OS click-through
             var blue = new SolidColorBrush(System.Windows.Media.Color.FromRgb(56, 189, 248));
             OuterFrameRect.Stroke = blue;
             OuterFrameRect.StrokeDashArray = LockedDashArray;
-            OuterFrameRect.Opacity = 0.42;
+            OuterFrameRect.Opacity = 0.68;
             HeaderBorder.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xD8, 0x16, 0x17, 0x1C));
-            HeaderBorder.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(72, 56, 189, 248));
-            StatusDot.Fill = new SolidColorBrush(System.Windows.Media.Color.FromArgb(150, 56, 189, 248));
+            HeaderBorder.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(95, 56, 189, 248));
+            StatusDot.Fill = new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 56, 189, 248));
         }
         else
         {

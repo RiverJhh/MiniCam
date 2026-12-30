@@ -22,6 +22,9 @@ public sealed class AppSettings
     public int FrameRate { get; set; } = 60;
     public OutputFormat OutputFormat { get; set; } = OutputFormat.Mp4;
     public OutputResolution OutputResolution { get; set; } = OutputResolution.Original;
+    public double GifTargetSizeMb { get; set; } = 10.0;
+    public GifCompressionStrategy GifStrategy { get; set; } = GifCompressionStrategy.SmoothnessFirst;
+    public bool GifLoop { get; set; } = true;
     public EncoderChoice Encoder { get; set; } = EncoderChoice.Auto;
     public QualityPreset Quality { get; set; } = QualityPreset.Standard;
     public bool CaptureCursor { get; set; } = true;

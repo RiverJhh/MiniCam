@@ -17,15 +17,17 @@ public partial class HistoryPopoverWindow : Window
 {
     private readonly SettingsService _settingsService;
     private readonly bool _isRecording;
+    private readonly Action<string>? _onEditFile;
     private readonly ObservableCollection<RecordingItem> _items = new();
     private readonly HashSet<string> _deletingPaths = new(StringComparer.OrdinalIgnoreCase);
     private bool _isClosing;
 
-    public HistoryPopoverWindow(SettingsService settingsService, bool isRecording = false)
+    public HistoryPopoverWindow(SettingsService settingsService, bool isRecording = false, Action<string>? onEditFile = null)
     {
         InitializeComponent();
         _settingsService = settingsService;
         _isRecording = isRecording;
+        _onEditFile = onEditFile;
         HistoryList.ItemsSource = _items;
 
         SourceInitialized += OnSourceInitialized;
@@ -72,7 +74,8 @@ public partial class HistoryPopoverWindow : Window
                     {
                         var ext = Path.GetExtension(p);
                         return ext.Equals(".mp4", StringComparison.OrdinalIgnoreCase) ||
-                               ext.Equals(".mkv", StringComparison.OrdinalIgnoreCase);
+                               ext.Equals(".mkv", StringComparison.OrdinalIgnoreCase) ||
+                               ext.Equals(".gif", StringComparison.OrdinalIgnoreCase);
                     })
                     .Select(p => new FileInfo(p))
                     .OrderByDescending(f => f.LastWriteTime)
@@ -82,7 +85,8 @@ public partial class HistoryPopoverWindow : Window
                         FilePath = f.FullName,
                         FileName = f.Name,
                         CreatedAt = f.LastWriteTime,
-                        SizeBytes = f.Length
+                        SizeBytes = f.Length,
+                        CanEdit = !_isRecording
                     });
 
                 foreach (var item in found)
@@ -128,6 +132,16 @@ public partial class HistoryPopoverWindow : Window
     {
         if (sender is FrameworkElement fe && fe.Tag is string path)
             OpenFile(path);
+    }
+
+    private void EditButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isRecording) return;
+        if (sender is FrameworkElement fe && fe.Tag is string path && File.Exists(path))
+        {
+            SafeClose();
+            _onEditFile?.Invoke(path);
+        }
     }
 
     private void RevealButton_Click(object sender, RoutedEventArgs e)
@@ -232,7 +246,8 @@ public partial class HistoryPopoverWindow : Window
                 {
                     var ext = Path.GetExtension(p);
                     return (ext.Equals(".mp4", StringComparison.OrdinalIgnoreCase) ||
-                            ext.Equals(".mkv", StringComparison.OrdinalIgnoreCase)) &&
+                            ext.Equals(".mkv", StringComparison.OrdinalIgnoreCase) ||
+                            ext.Equals(".gif", StringComparison.OrdinalIgnoreCase)) &&
                            !existing.Contains(p) &&
                            !_deletingPaths.Contains(p);
                 })
@@ -247,7 +262,8 @@ public partial class HistoryPopoverWindow : Window
                     FilePath = next.FullName,
                     FileName = next.Name,
                     CreatedAt = next.LastWriteTime,
-                    SizeBytes = next.Length
+                    SizeBytes = next.Length,
+                    CanEdit = !_isRecording
                 });
             }
         }
