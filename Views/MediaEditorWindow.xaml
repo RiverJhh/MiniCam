@@ -215,18 +215,48 @@
                         </Canvas>
 
                         <Grid Margin="0,3,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
                             <TextBlock x:Name="TrimReadoutText"
+                                       Grid.Column="0"
                                        Text="00:00.0 – 00:00.0 · 0.0s"
                                        Foreground="{StaticResource TextSecondaryBrush}"
                                        FontFamily="Consolas, Segoe UI"
-                                       FontSize="11"
-                                       VerticalAlignment="Center"/>
-                            <Button x:Name="ResetTrimBtn"
-                                    Content="重置全长"
-                                    Click="ResetTrim_Click"
-                                    HorizontalAlignment="Right"
-                                    Style="{StaticResource GhostButtonStyle}"
-                                    Padding="8,2" FontSize="11"/>
+                                       FontSize="10.5"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,6,0"/>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="PrevFrameBtn"
+                                        Click="PrevFrame_Click"
+                                        Style="{StaticResource GhostButtonStyle}"
+                                        Width="24" Height="22" Padding="0"
+                                        Margin="0,0,3,0"
+                                        ToolTip="上一帧 (←)">
+                                    <Path Data="M1.5,1.5 L3,1.5 L3,10.5 L1.5,10.5 Z M9.5,1.5 L4,6 L9.5,10.5 Z"
+                                          Fill="{StaticResource TextPrimaryBrush}"
+                                          Width="8.5" Height="9"
+                                          Stretch="Uniform"/>
+                                </Button>
+                                <Button x:Name="NextFrameBtn"
+                                        Click="NextFrame_Click"
+                                        Style="{StaticResource GhostButtonStyle}"
+                                        Width="24" Height="22" Padding="0"
+                                        Margin="0,0,5,0"
+                                        ToolTip="下一帧 (→)">
+                                    <Path Data="M1.5,1.5 L7,6 L1.5,10.5 Z M8,1.5 L9.5,1.5 L9.5,10.5 L8,10.5 Z"
+                                          Fill="{StaticResource TextPrimaryBrush}"
+                                          Width="8.5" Height="9"
+                                          Stretch="Uniform"/>
+                                </Button>
+                                <Button x:Name="ResetTrimBtn"
+                                        Content="重置全长"
+                                        Click="ResetTrim_Click"
+                                        Style="{StaticResource GhostButtonStyle}"
+                                        Height="22" Padding="8,0" FontSize="11"/>
+                            </StackPanel>
                         </Grid>
                     </StackPanel>
 

@@ -8,7 +8,7 @@ using MiniCam.Models;
 
 namespace MiniCam.Services;
 
-public sealed record VideoProbeInfo(double DurationSeconds, int Width, int Height, bool HasAudio = false);
+public sealed record VideoProbeInfo(double DurationSeconds, int Width, int Height, bool HasAudio = false, double Fps = 30.0);
 
 public sealed record GifExportRequest(
     string SourceVideoPath,
@@ -49,6 +49,10 @@ public static class GifEncoderService
 
     private static readonly Regex AudioStreamRegex = new(
         @"Stream\s+#\d+:\d+[^\r\n]*Audio:",
+        RegexOptions.Compiled);
+
+    private static readonly Regex VideoFpsRegex = new(
+        @"Stream\s+#\d+:\d+[^\r\n]*Video:[^\r\n]*?,\s*(\d+(?:\.\d+)?)\s*fps",
         RegexOptions.Compiled);
 
     private sealed record AttemptParams(int MaxWidth, int Fps, int Colors, int BayerScale)
@@ -124,6 +128,12 @@ public static class GifEncoderService
         }
 
         bool hasAudio = AudioStreamRegex.IsMatch(stderr);
+        double fps = 30.0;
+        var fm = VideoFpsRegex.Match(stderr);
+        if (fm.Success && double.TryParse(fm.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedFps) && parsedFps > 0.5)
+        {
+            fps = Math.Clamp(parsedFps, 1.0, 240.0);
+        }
 
         if ((duration <= 0.05 || !sm.Success) &&
             Path.GetExtension(videoPath).Equals(".gif", StringComparison.OrdinalIgnoreCase) &&
@@ -141,7 +151,7 @@ public static class GifEncoderService
             }
         }
 
-        return new VideoProbeInfo(Math.Max(0.1, duration), Math.Max(32, width), Math.Max(32, height), hasAudio);
+        return new VideoProbeInfo(Math.Max(0.1, duration), Math.Max(32, width), Math.Max(32, height), hasAudio, fps);
     }
 
     private static VideoProbeInfo? ProbeGifDimensionsAndDuration(string gifPath)

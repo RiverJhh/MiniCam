@@ -28,6 +28,37 @@ public partial class MediaEditorWindow : Window
 {
     private const double ThumbWidth = 12.0;
     private const double MinTrimDurationSec = 0.3;
+    private const int VideoSeekThrottleMs = 65;
+
+    private static readonly SolidColorBrush SelectedThumbBrush = FreezeBrush(System.Windows.Media.Color.FromRgb(0xFB, 0xBF, 0x24));
+    private static readonly SolidColorBrush NormalThumbBrush = FreezeBrush(System.Windows.Media.Color.FromRgb(0x38, 0xBD, 0xF8));
+    private static readonly System.Windows.Media.Effects.DropShadowEffect SelectedThumbGlow = FreezeGlow();
+    private static readonly SolidColorBrush SevereWarnBg = FreezeBrush(System.Windows.Media.Color.FromArgb(0x28, 0xEF, 0x44, 0x44));
+    private static readonly SolidColorBrush SevereWarnBorder = FreezeBrush(System.Windows.Media.Color.FromArgb(0x75, 0xF8, 0x71, 0x71));
+    private static readonly SolidColorBrush SevereWarnFg = FreezeBrush(System.Windows.Media.Color.FromRgb(0xFC, 0xA5, 0xA5));
+    private static readonly SolidColorBrush ModWarnBg = FreezeBrush(System.Windows.Media.Color.FromArgb(0x22, 0xF5, 0x9E, 0x0B));
+    private static readonly SolidColorBrush ModWarnBorder = FreezeBrush(System.Windows.Media.Color.FromArgb(0x66, 0xF5, 0x9E, 0x0B));
+    private static readonly SolidColorBrush ModWarnFg = FreezeBrush(System.Windows.Media.Color.FromRgb(0xFB, 0xBF, 0x24));
+
+    private static SolidColorBrush FreezeBrush(System.Windows.Media.Color c)
+    {
+        var b = new SolidColorBrush(c);
+        b.Freeze();
+        return b;
+    }
+
+    private static System.Windows.Media.Effects.DropShadowEffect FreezeGlow()
+    {
+        var e = new System.Windows.Media.Effects.DropShadowEffect
+        {
+            Color = System.Windows.Media.Color.FromRgb(0xFB, 0xBF, 0x24),
+            BlurRadius = 10,
+            ShadowDepth = 0,
+            Opacity = 0.85
+        };
+        e.Freeze();
+        return e;
+    }
 
     private readonly FfmpegCapabilities _ffmpegCaps;
     private readonly string _sourcePath;
@@ -42,9 +73,11 @@ public partial class MediaEditorWindow : Window
     private double _totalDuration = 1.0;
     private int _sourceWidth = 1280;
     private int _sourceHeight = 720;
+    private double _sourceFps = 30.0;
     private bool _sourceHasAudio;
     private double _startSec;
     private double _endSec = 1.0;
+    private double _sourceCurrentSec;
 
     // Export parameters
     private OutputFormat _exportFormat = OutputFormat.Mp4;
@@ -68,8 +101,15 @@ public partial class MediaEditorWindow : Window
     private bool _initializing = true;
     private int _nextVariantNumber = 1;
     private string? _dragTarget; // "START", "END", "PLAYHEAD"
+    private string? _selectedTrimTarget; // "START", "END", or null (playhead)
     private readonly DispatcherTimer _playbackTimer;
     private readonly DispatcherTimer _resultPlaybackTimer;
+    private readonly DispatcherTimer _sourceSeekTimer;
+    private readonly DispatcherTimer _resultSeekTimer;
+    private double? _pendingSourceSeekSec;
+    private long _lastSourceSeekTickMs;
+    private double? _pendingResultSeekSec;
+    private long _lastResultSeekTickMs;
     private CancellationTokenSource? _generateCts;
 
     // Left-side source GIF animator (used when editing an existing .gif file)
@@ -149,6 +189,12 @@ public partial class MediaEditorWindow : Window
 
         _resultPlaybackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
         _resultPlaybackTimer.Tick += OnResultVideoPlaybackTick;
+
+        _sourceSeekTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(VideoSeekThrottleMs) };
+        _sourceSeekTimer.Tick += (_, _) => FlushPendingSourceSeek();
+
+        _resultSeekTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(VideoSeekThrottleMs) };
+        _resultSeekTimer.Tick += (_, _) => FlushPendingResultSeek();
 
         _srcGifAnimTimer = new DispatcherTimer();
         _srcGifAnimTimer.Tick += OnSourceGifAnimTick;
@@ -262,6 +308,7 @@ public partial class MediaEditorWindow : Window
         RightSectionHeader.Text = Loc.T("已生成效果预览", "Generated Output Preview");
         FallbackHintText.Text = Loc.T("静态预览 · 仍可正常裁剪与导出", "Static preview · Trimming & export work normally");
         ResetTrimBtn.Content = Loc.T("重置全长", "Reset");
+        UpdateFrameStepTooltips();
 
         ExportFormatLabel.Text = Loc.T("导出格式", "Export Format");
         VideoCompressLabel.Text = Loc.T("体积压缩", "Size Compression");
@@ -316,10 +363,12 @@ public partial class MediaEditorWindow : Window
             _totalDuration = Math.Max(0.2, probe.DurationSeconds);
             _sourceWidth = probe.Width;
             _sourceHeight = probe.Height;
+            _sourceFps = probe.Fps;
             _sourceHasAudio = probe.HasAudio;
             _includeAudio = _sourceHasAudio;
             _startSec = 0;
             _endSec = _totalDuration;
+            _sourceCurrentSec = 0;
             RefreshIncludeAudioUi();
 
             PreviewPlayer.Source = new Uri(_sourcePath, UriKind.Absolute);
@@ -389,7 +438,8 @@ public partial class MediaEditorWindow : Window
 
         _srcGifCurrentFrame = next;
         RenderGifFrameToTarget(_srcGifBitmap, _srcGifCanvasBitmap!, _srcGifCanvasGraphics!, _srcGifWriteable!, next);
-        UpdatePlayheadPosition(Math.Clamp(_srcGifFrameStartsSec[next], _startSec, _endSec));
+        _sourceCurrentSec = Math.Clamp(_srcGifFrameStartsSec[next], _startSec, _endSec);
+        UpdatePlayheadPosition(_sourceCurrentSec);
         _srcGifAnimTimer.Interval = TimeSpan.FromMilliseconds(_srcGifFrameDelaysMs[next]);
     }
 
@@ -437,6 +487,8 @@ public partial class MediaEditorWindow : Window
         _isSourcePlaying = false;
         _playbackTimer.Stop();
         PlayOverlay.Visibility = Visibility.Collapsed;
+        PrevFrameBtn.IsEnabled = false;
+        NextFrameBtn.IsEnabled = false;
         FallbackHintPill.Visibility = Visibility.Visible;
         UpdateTrimVisuals();
         await ExtractPosterFrameToImageAsync(_sourcePath, SourceImageFallback, "source_poster.png");
@@ -489,13 +541,20 @@ public partial class MediaEditorWindow : Window
         if (pos >= _endSec - 0.03)
         {
             PreviewPlayer.Position = TimeSpan.FromSeconds(_startSec);
+            pos = _startSec;
         }
-        UpdatePlayheadPosition(Math.Clamp(PreviewPlayer.Position.TotalSeconds, _startSec, _endSec));
+        _sourceCurrentSec = Math.Clamp(pos, _startSec, _endSec);
+        UpdatePlayheadPosition(_sourceCurrentSec);
     }
 
     private void ToggleSourcePlayback()
     {
         if (_isGenerating || _sourcePreviewFailed) return;
+
+        if (!_isSourcePlaying && _selectedTrimTarget != null)
+        {
+            SetSelectedTrimTarget(null);
+        }
 
         if (_sourceIsGif)
         {
@@ -543,6 +602,8 @@ public partial class MediaEditorWindow : Window
         _isSourcePlaying = false;
         _playbackTimer.Stop();
         _srcGifAnimTimer.Stop();
+        _sourceSeekTimer.Stop();
+        _pendingSourceSeekSec = null;
         if (!_sourceIsGif)
         {
             try { PreviewPlayer.Pause(); } catch { }
@@ -568,6 +629,134 @@ public partial class MediaEditorWindow : Window
             e.Handled = true;
             ToggleSourcePlayback();
         }
+        else if (e.Key == Key.Left && !CustomSizeBox.IsKeyboardFocused && !_isGenerating)
+        {
+            e.Handled = true;
+            StepSourceFrame(-1);
+        }
+        else if (e.Key == Key.Right && !CustomSizeBox.IsKeyboardFocused && !_isGenerating)
+        {
+            e.Handled = true;
+            StepSourceFrame(1);
+        }
+    }
+
+    private void PrevFrame_Click(object sender, RoutedEventArgs e) => StepSourceFrame(-1);
+
+    private void NextFrame_Click(object sender, RoutedEventArgs e) => StepSourceFrame(1);
+
+    private void SetSelectedTrimTarget(string? target)
+    {
+        _selectedTrimTarget = target;
+        RefreshTrimThumbSelectionVisuals();
+        UpdateFrameStepTooltips();
+    }
+
+    private void RefreshTrimThumbSelectionVisuals()
+    {
+        ApplyThumbVisual(StartThumb, _selectedTrimTarget == "START");
+        ApplyThumbVisual(EndThumb, _selectedTrimTarget == "END");
+    }
+
+    private static void ApplyThumbVisual(Border thumb, bool selected)
+    {
+        if (selected)
+        {
+            thumb.Background = SelectedThumbBrush;
+            thumb.BorderBrush = System.Windows.Media.Brushes.White;
+            thumb.BorderThickness = new Thickness(2);
+            thumb.Effect = SelectedThumbGlow;
+        }
+        else
+        {
+            thumb.Background = NormalThumbBrush;
+            thumb.BorderBrush = System.Windows.Media.Brushes.White;
+            thumb.BorderThickness = new Thickness(1.5);
+            thumb.Effect = null;
+        }
+    }
+
+    private void UpdateFrameStepTooltips()
+    {
+        if (_selectedTrimTarget == "START")
+        {
+            PrevFrameBtn.ToolTip = Loc.T("起点前移一帧 (←)", "Nudge start -1 frame (←)");
+            NextFrameBtn.ToolTip = Loc.T("起点后移一帧 (→)", "Nudge start +1 frame (→)");
+        }
+        else if (_selectedTrimTarget == "END")
+        {
+            PrevFrameBtn.ToolTip = Loc.T("终点前移一帧 (←)", "Nudge end -1 frame (←)");
+            NextFrameBtn.ToolTip = Loc.T("终点后移一帧 (→)", "Nudge end +1 frame (→)");
+        }
+        else
+        {
+            PrevFrameBtn.ToolTip = Loc.T("上一帧 (←)", "Previous frame (←)");
+            NextFrameBtn.ToolTip = Loc.T("下一帧 (→)", "Next frame (→)");
+        }
+    }
+
+    private double StepTimestampByFrames(double currentSec, int deltaFrames)
+    {
+        if (_sourceIsGif && _srcGifFrameCount > 0)
+        {
+            // Build exact GIF boundary timestamps [frame0..frameN-1, totalDuration]
+            int curIdx;
+            if (currentSec >= _totalDuration - 0.005)
+                curIdx = _srcGifFrameCount;
+            else
+                curIdx = SecondsToSourceGifFrame(currentSec);
+
+            int nextIdx = Math.Clamp(curIdx + deltaFrames, 0, _srcGifFrameCount);
+            return nextIdx >= _srcGifFrameCount ? _totalDuration : _srcGifFrameStartsSec[nextIdx];
+        }
+
+        double stepSec = 1.0 / Math.Clamp(_sourceFps, 5.0, 120.0);
+        return currentSec + deltaFrames * stepSec;
+    }
+
+    private void StepSourceFrame(int deltaFrames)
+    {
+        if (_isGenerating || _sourcePreviewFailed) return;
+        PauseSourcePlayback();
+
+        double minSpan = Math.Min(MinTrimDurationSec, _totalDuration);
+
+        if (_selectedTrimTarget == "START")
+        {
+            double candidate = StepTimestampByFrames(_startSec, deltaFrames);
+            _startSec = Math.Clamp(candidate, 0, Math.Max(0, _endSec - minSpan));
+            SeekSourcePreview(_startSec);
+            UpdateTrimVisuals();
+            return;
+        }
+
+        if (_selectedTrimTarget == "END")
+        {
+            double candidate = StepTimestampByFrames(_endSec, deltaFrames);
+            _endSec = Math.Clamp(candidate, Math.Min(_totalDuration, _startSec + minSpan), _totalDuration);
+            SeekSourcePreview(_endSec);
+            UpdateTrimVisuals();
+            return;
+        }
+
+        // Playhead stepping
+        if (_sourceIsGif)
+        {
+            if (_srcGifBitmap == null || _srcGifFrameCount <= 1) return;
+            int minFrame = SecondsToSourceGifFrame(_startSec);
+            int maxFrame = SecondsToSourceGifFrame(_endSec);
+            int nextFrame = Math.Clamp(_srcGifCurrentFrame + deltaFrames, minFrame, Math.Max(minFrame, maxFrame));
+            _srcGifCurrentFrame = nextFrame;
+            RenderGifFrameToTarget(_srcGifBitmap, _srcGifCanvasBitmap!, _srcGifCanvasGraphics!, _srcGifWriteable!, nextFrame);
+            _sourceCurrentSec = Math.Clamp(_srcGifFrameStartsSec[nextFrame], _startSec, _endSec);
+            UpdatePlayheadPosition(_sourceCurrentSec);
+            return;
+        }
+
+        double stepSec = 1.0 / Math.Clamp(_sourceFps, 5.0, 120.0);
+        double targetSec = Math.Clamp(_sourceCurrentSec + deltaFrames * stepSec, _startSec, _endSec);
+        SeekSourcePreview(targetSec);
+        UpdatePlayheadPosition(_sourceCurrentSec);
     }
 
     // ==================== Dual-Thumb Trim Logic ====================
@@ -577,6 +766,9 @@ public partial class MediaEditorWindow : Window
     private void StartThumb_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (_isGenerating) return;
+        SetSelectedTrimTarget("START");
+        SeekSourcePreview(_startSec);
+        UpdatePlayheadPosition(_startSec);
         BeginTrimDrag("START", StartThumb);
         e.Handled = true;
     }
@@ -584,6 +776,9 @@ public partial class MediaEditorWindow : Window
     private void EndThumb_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (_isGenerating) return;
+        SetSelectedTrimTarget("END");
+        SeekSourcePreview(_endSec);
+        UpdatePlayheadPosition(_endSec);
         BeginTrimDrag("END", EndThumb);
         e.Handled = true;
     }
@@ -591,6 +786,7 @@ public partial class MediaEditorWindow : Window
     private void TrimCanvas_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (_isGenerating) return;
+        SetSelectedTrimTarget(null);
         double sec = Math.Clamp(PixelToSeconds(e.GetPosition(TrimCanvas).X), _startSec, _endSec);
         PauseSourcePlayback();
         SeekSourcePreview(sec);
@@ -617,20 +813,19 @@ public partial class MediaEditorWindow : Window
         if (_dragTarget == "START")
         {
             _startSec = Math.Clamp(sec, 0, Math.Max(0, _endSec - minSpan));
-            SeekSourcePreview(_startSec);
+            SeekSourcePreview(_startSec, throttleVideo: true);
             UpdateTrimVisuals();
         }
         else if (_dragTarget == "END")
         {
             _endSec = Math.Clamp(sec, Math.Min(_totalDuration, _startSec + minSpan), _totalDuration);
-            SeekSourcePreview(_endSec);
+            SeekSourcePreview(_endSec, throttleVideo: true);
             UpdateTrimVisuals();
         }
         else if (_dragTarget == "PLAYHEAD")
         {
             double clamped = Math.Clamp(sec, _startSec, _endSec);
-            SeekSourcePreview(clamped);
-            UpdatePlayheadPosition(clamped);
+            SeekSourcePreview(clamped, throttleVideo: true);
         }
     }
 
@@ -644,21 +839,67 @@ public partial class MediaEditorWindow : Window
             if (el.IsMouseCaptured) el.ReleaseMouseCapture();
         }
         _dragTarget = null;
+        FlushPendingSourceSeek();
     }
 
-    private void SeekSourcePreview(double seconds)
+    private void SeekSourcePreview(double seconds, bool throttleVideo = false)
     {
         double clamped = Math.Clamp(seconds, 0, _totalDuration);
+        _sourceCurrentSec = clamped;
+        UpdatePlayheadPosition(Math.Clamp(clamped, _startSec, _endSec));
+
         if (_sourceIsGif)
         {
             if (_srcGifBitmap != null && _srcGifFrameCount > 0)
             {
-                _srcGifCurrentFrame = SecondsToSourceGifFrame(clamped);
-                RenderGifFrameToTarget(_srcGifBitmap, _srcGifCanvasBitmap!, _srcGifCanvasGraphics!, _srcGifWriteable!, _srcGifCurrentFrame);
+                int frame = SecondsToSourceGifFrame(clamped);
+                if (frame != _srcGifCurrentFrame)
+                {
+                    _srcGifCurrentFrame = frame;
+                    RenderGifFrameToTarget(_srcGifBitmap, _srcGifCanvasBitmap!, _srcGifCanvasGraphics!, _srcGifWriteable!, frame);
+                }
             }
             return;
         }
-        try { PreviewPlayer.Position = TimeSpan.FromSeconds(clamped); } catch { }
+
+        if (_sourcePreviewFailed) return;
+
+        if (!throttleVideo)
+        {
+            _sourceSeekTimer.Stop();
+            _pendingSourceSeekSec = null;
+            _lastSourceSeekTickMs = Environment.TickCount64;
+            try { PreviewPlayer.Position = TimeSpan.FromSeconds(clamped); } catch { }
+            return;
+        }
+
+        long now = Environment.TickCount64;
+        if (now - _lastSourceSeekTickMs >= VideoSeekThrottleMs)
+        {
+            _sourceSeekTimer.Stop();
+            _pendingSourceSeekSec = null;
+            _lastSourceSeekTickMs = now;
+            try { PreviewPlayer.Position = TimeSpan.FromSeconds(clamped); } catch { }
+        }
+        else
+        {
+            _pendingSourceSeekSec = clamped;
+            if (!_sourceSeekTimer.IsEnabled) _sourceSeekTimer.Start();
+        }
+    }
+
+    private void FlushPendingSourceSeek()
+    {
+        _sourceSeekTimer.Stop();
+        if (_pendingSourceSeekSec is { } target)
+        {
+            _pendingSourceSeekSec = null;
+            _lastSourceSeekTickMs = Environment.TickCount64;
+            if (!_sourceIsGif && !_sourcePreviewFailed)
+            {
+                try { PreviewPlayer.Position = TimeSpan.FromSeconds(target); } catch { }
+            }
+        }
     }
 
     private double UsableTrackWidth => Math.Max(1.0, TrimCanvas.ActualWidth - ThumbWidth);
@@ -700,19 +941,19 @@ public partial class MediaEditorWindow : Window
         Canvas.SetLeft(RightMask, endPx);
         RightMask.Width = Math.Max(0, (trackStart + trackW) - endPx);
 
-        double currentPos = _sourceIsGif
-            ? (_srcGifFrameCount > 0 ? _srcGifFrameStartsSec[Math.Clamp(_srcGifCurrentFrame, 0, _srcGifFrameCount - 1)] : _startSec)
-            : PreviewPlayer.Position.TotalSeconds;
-        UpdatePlayheadPosition(Math.Clamp(currentPos, _startSec, _endSec));
+        _sourceCurrentSec = Math.Clamp(_sourceCurrentSec, _startSec, _endSec);
+        UpdatePlayheadPosition(_sourceCurrentSec);
 
         double selectedDur = Math.Max(0.1, _endSec - _startSec);
         TrimReadoutText.Text = Loc.T(
-            $"起点 {FormatSec(_startSec)}  ·  终点 {FormatSec(_endSec)}  ·  时长 {selectedDur:F1}s",
-            $"Start {FormatSec(_startSec)}  ·  End {FormatSec(_endSec)}  ·  {selectedDur:F1}s");
+            $"起点 {FormatSecPrecise(_startSec)} · 终点 {FormatSecPrecise(_endSec)} · {selectedDur:F1}s",
+            $"{FormatSecPrecise(_startSec)} – {FormatSecPrecise(_endSec)} · {selectedDur:F1}s");
         SourceInfoText.Text = $"{_sourceWidth} × {_sourceHeight} · {selectedDur:F1}s";
 
         bool isTrimmed = _startSec > 0.05 || (_totalDuration - _endSec) > 0.05;
         ResetTrimBtn.IsEnabled = isTrimmed && !_isGenerating;
+        PrevFrameBtn.IsEnabled = !_isGenerating && !_sourcePreviewFailed;
+        NextFrameBtn.IsEnabled = !_isGenerating && !_sourcePreviewFailed;
         UpdateVideoSizeEstimate();
         UpdateGifQualityWarning();
     }
@@ -726,6 +967,7 @@ public partial class MediaEditorWindow : Window
     {
         if (_isGenerating) return;
         PauseSourcePlayback();
+        SetSelectedTrimTarget(null);
         _startSec = 0;
         _endSec = _totalDuration;
         SeekSourcePreview(0);
@@ -860,9 +1102,9 @@ public partial class MediaEditorWindow : Window
         // Severe: < 0.16 MB/s or > 60s under tight budget -> heavy blur / very choppy FPS
         if (mbPerSec < 0.16 || (selectedDur > 60.0 && mbPerSec < 0.30))
         {
-            GifQualityWarningBanner.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x28, 0xEF, 0x44, 0x44));
-            GifQualityWarningBanner.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x75, 0xF8, 0x71, 0x71));
-            GifQualityWarningText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFC, 0xA5, 0xA5));
+            GifQualityWarningBanner.Background = SevereWarnBg;
+            GifQualityWarningBanner.BorderBrush = SevereWarnBorder;
+            GifQualityWarningText.Foreground = SevereWarnFg;
             GifQualityWarningText.Text = Loc.T(
                 $"⚠ 当前片段较长（{selectedDur:F0}s）而目标仅 {FormatMbNumber(_targetMb)} MB，压成 GIF 后画质会明显模糊且帧率偏低，建议缩短裁剪时长或改为导出 MP4。",
                 $"⚠ Long clip ({selectedDur:F0}s) for a {FormatMbNumber(_targetMb)} MB GIF — expect visible blur & low FPS. Trim shorter or export MP4 instead.");
@@ -871,9 +1113,9 @@ public partial class MediaEditorWindow : Window
         // Moderate: 0.16..0.35 MB/s or > 30s with < 0.50 MB/s -> noticeable compromise
         else if (mbPerSec < 0.35 || (selectedDur > 30.0 && mbPerSec < 0.50))
         {
-            GifQualityWarningBanner.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x22, 0xF5, 0x9E, 0x0B));
-            GifQualityWarningBanner.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x66, 0xF5, 0x9E, 0x0B));
-            GifQualityWarningText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFB, 0xBF, 0x24));
+            GifQualityWarningBanner.Background = ModWarnBg;
+            GifQualityWarningBanner.BorderBrush = ModWarnBorder;
+            GifQualityWarningText.Foreground = ModWarnFg;
             GifQualityWarningText.Text = Loc.T(
                 $"⚠ 片段偏长（{selectedDur:F0}s）且目标体积偏小，GIF 清晰度或流畅度会有所下降，可适当缩短长度或调大目标体积。",
                 $"⚠ Tight size budget for a {selectedDur:F0}s clip — GIF sharpness or smoothness may drop. Consider trimming shorter or raising target size.");
@@ -1162,6 +1404,8 @@ public partial class MediaEditorWindow : Window
     {
         ControlsPanel.IsEnabled = !generating;
         TrimCanvas.IsEnabled = !generating;
+        PrevFrameBtn.IsEnabled = !generating && !_sourcePreviewFailed;
+        NextFrameBtn.IsEnabled = !generating && !_sourcePreviewFailed;
         ResetTrimBtn.IsEnabled = !generating && (_startSec > 0.05 || (_totalDuration - _endSec) > 0.05);
         GenerateBtn.Visibility = generating ? Visibility.Collapsed : Visibility.Visible;
         AbortGenBtn.Visibility = generating ? Visibility.Visible : Visibility.Collapsed;
@@ -1571,7 +1815,7 @@ public partial class MediaEditorWindow : Window
     private void OnResultScrubMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
         if (!_isDraggingResultScrub) return;
-        SeekResultByPixel(e.GetPosition(ResultScrubCanvas).X);
+        SeekResultByPixel(e.GetPosition(ResultScrubCanvas).X, throttleVideo: true);
     }
 
     private void OnResultScrubEnd(object sender, System.Windows.Input.MouseEventArgs e)
@@ -1583,6 +1827,8 @@ public partial class MediaEditorWindow : Window
         ResultScrubCanvas.LostMouseCapture -= OnResultScrubEnd;
         if (ResultScrubCanvas.IsMouseCaptured) ResultScrubCanvas.ReleaseMouseCapture();
 
+        FlushPendingResultSeek();
+
         if (_wasResultPlayingBeforeScrub && _activePreviewVariant != null)
         {
             if (_resultCurrentSec < _resultTotalDuration - 0.05)
@@ -1590,7 +1836,7 @@ public partial class MediaEditorWindow : Window
         }
     }
 
-    private void SeekResultByPixel(double x)
+    private void SeekResultByPixel(double x, bool throttleVideo = false)
     {
         const double thumbW = 12.0;
         double usable = Math.Max(1.0, ResultScrubCanvas.ActualWidth - thumbW);
@@ -1604,16 +1850,55 @@ public partial class MediaEditorWindow : Window
             {
                 GifReplayOverlay.Visibility = Visibility.Collapsed;
                 int frame = SecondsToResultGifFrame(targetSec);
-                _gifCurrentFrame = frame;
-                RenderGifFrameToTarget(_gifBitmap, _gifCanvasBitmap!, _gifCanvasGraphics!, _gifWriteable!, frame);
+                if (frame != _gifCurrentFrame)
+                {
+                    _gifCurrentFrame = frame;
+                    RenderGifFrameToTarget(_gifBitmap, _gifCanvasBitmap!, _gifCanvasGraphics!, _gifWriteable!, frame);
+                }
             }
         }
         else if (!_resultVideoFailed)
         {
-            try { ResultVideoPlayer.Position = TimeSpan.FromSeconds(targetSec); } catch { }
+            if (!throttleVideo)
+            {
+                _resultSeekTimer.Stop();
+                _pendingResultSeekSec = null;
+                _lastResultSeekTickMs = Environment.TickCount64;
+                try { ResultVideoPlayer.Position = TimeSpan.FromSeconds(targetSec); } catch { }
+            }
+            else
+            {
+                long now = Environment.TickCount64;
+                if (now - _lastResultSeekTickMs >= VideoSeekThrottleMs)
+                {
+                    _resultSeekTimer.Stop();
+                    _pendingResultSeekSec = null;
+                    _lastResultSeekTickMs = now;
+                    try { ResultVideoPlayer.Position = TimeSpan.FromSeconds(targetSec); } catch { }
+                }
+                else
+                {
+                    _pendingResultSeekSec = targetSec;
+                    if (!_resultSeekTimer.IsEnabled) _resultSeekTimer.Start();
+                }
+            }
         }
 
         UpdateResultScrubVisuals(targetSec, _resultTotalDuration);
+    }
+
+    private void FlushPendingResultSeek()
+    {
+        _resultSeekTimer.Stop();
+        if (_pendingResultSeekSec is { } target)
+        {
+            _pendingResultSeekSec = null;
+            _lastResultSeekTickMs = Environment.TickCount64;
+            if (_activePreviewVariant?.Format != OutputFormat.Gif && !_resultVideoFailed)
+            {
+                try { ResultVideoPlayer.Position = TimeSpan.FromSeconds(target); } catch { }
+            }
+        }
     }
 
     private int SecondsToResultGifFrame(double seconds)
@@ -1668,6 +1953,8 @@ public partial class MediaEditorWindow : Window
     private void ReleaseResultVideoPlayer()
     {
         _resultPlaybackTimer.Stop();
+        _resultSeekTimer.Stop();
+        _pendingResultSeekSec = null;
         _isResultVideoPlaying = false;
         try
         {
@@ -1897,6 +2184,8 @@ public partial class MediaEditorWindow : Window
     private void OnWindowClosing(object? sender, CancelEventArgs e)
     {
         _generateCts?.Cancel();
+        _sourceSeekTimer.Stop();
+        _resultSeekTimer.Stop();
         StopAndDisposeResultGifAnimator();
         ReleaseResultVideoPlayer();
         ReleaseSourcePreviewHandle();
@@ -1929,6 +2218,13 @@ public partial class MediaEditorWindow : Window
         int mins = (int)(seconds / 60);
         double rem = seconds - mins * 60;
         return $"{mins:D2}:{rem:00.0}";
+    }
+
+    private static string FormatSecPrecise(double seconds)
+    {
+        int mins = (int)(seconds / 60);
+        double rem = seconds - mins * 60;
+        return $"{mins:D2}:{rem:00.00}";
     }
 
     private static string FormatMbNumber(double mb) =>
